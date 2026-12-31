@@ -8,7 +8,8 @@
  * Everything here is pure, but for the small bus (`chartLinkBus`) the charts of one page tell
  * each other their crosshair and visible span through.
  */
-import { BAR_INTERVALS, type BarInterval } from "./chartState";
+import { isBarIntervalName } from "./barInterval";
+import type { BarInterval } from "./chartState";
 import type { ChartView } from "./chartState";
 import { normalizeSymbol } from "./symbol";
 
@@ -74,7 +75,8 @@ export function readLinkGroups(raw: unknown): LinkGroups {
     };
     const symbol = typeof g.symbol === "string" ? normalizeSymbol(g.symbol) : null;
     if (symbol && group !== ACTIVE_GROUP) state.symbol = symbol;
-    if ((BAR_INTERVALS as readonly unknown[]).includes(g.interval)) state.interval = g.interval as BarInterval;
+    // A typed interval (#207) is shared as a picked one is.
+    if (isBarIntervalName(g.interval)) state.interval = g.interval;
     out[group] = state;
   }
   return out;

@@ -30,6 +30,12 @@ import {
 } from "../../lib/priceAlerts";
 import ConditionListFields, { useConditionRows, type ConditionViewInfo } from "./ConditionListFields";
 
+/** The Bar Intervals the form offers: the chart's buttons, and the alert's own when it is a typed
+ * one (#207, from a chart at 2h), so an alert made or saved on one keeps it. */
+function intervalChoices(current: BarInterval): readonly string[] {
+  return (BAR_INTERVALS as readonly string[]).includes(current) ? BAR_INTERVALS : [...BAR_INTERVALS, current];
+}
+
 export type { ConditionViewInfo };
 
 /**
@@ -161,7 +167,7 @@ export default function PriceAlertForm({
         <label className="flex items-center gap-2">
           <span className="w-20 dim">Bars</span>
           <select aria-label="Bar Interval" value={draft.interval} onChange={(e) => set({ interval: e.target.value as BarInterval })}>
-            {BAR_INTERVALS.map((iv) => (
+            {intervalChoices(draft.interval).map((iv) => (
               <option key={iv} value={iv}>
                 {iv}
               </option>
@@ -182,7 +188,7 @@ export default function PriceAlertForm({
         </label>
         {draft.firing === "once-per-bar" && !onBars && (
           <select aria-label="Bar Interval" value={draft.interval} onChange={(e) => set({ interval: e.target.value as BarInterval })}>
-            {BAR_INTERVALS.map((i) => (
+            {intervalChoices(draft.interval).map((i) => (
               <option key={i} value={i}>
                 {i}
               </option>

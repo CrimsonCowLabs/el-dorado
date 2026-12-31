@@ -724,6 +724,11 @@ describe("GET /history/:symbol interval (#159)", () => {
     ["5D", "30m", "5D@30m"],
     ["1M", "4h", "1M@4h"],
     ["1D", "5m", "1D"],
+    // Custom intervals (#207), on the window each loads.
+    ["1D", "3m", "1D@3m"],
+    ["1M", "2h", "1M@2h"],
+    ["1Y", "2D", "1Y@2D"],
+    ["5Y", "3W", "5Y@3W"],
   ])("serves %s at %s as the window %s", async (range, interval, window) => {
     vi.spyOn(priceHistory, "getHistoryWithFreshness").mockResolvedValue({ candles: [at(1)], asOf: 1, stale: false });
 
@@ -744,6 +749,8 @@ describe("GET /history/:symbol interval (#159)", () => {
   it.each([
     [{ range: "1M", interval: "1m" }, "interval 1m isn't served on range 1M"],
     [{ range: "6M", interval: "2h" }, "interval 2h isn't served on range 6M"],
+    [{ range: "1M", interval: "13h" }, "interval 13h isn't served on range 1M"],
+    [{ range: "1D", interval: "2m5" }, "interval 2m5 isn't served on range 1D"],
   ])("refuses %o", async (query, error) => {
     vi.spyOn(priceHistory, "getHistoryWithFreshness");
 

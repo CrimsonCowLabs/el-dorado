@@ -72,6 +72,7 @@ import {
   addCompare,
   addIndicator,
   BAR_INTERVALS,
+  isCustomInterval,
   MAX_PROFILE_ROWS,
   MIN_PROFILE_ROWS,
   volumeProfileRows,
@@ -106,6 +107,7 @@ import {
 } from "../../lib/chartReplay";
 import { chartTimeOptions, hasIntradayBars } from "../../lib/chartTime";
 import { chartCsv, chartCsvFileName } from "../../lib/chartCsv";
+import { BAR_INTERVAL_RULE, parseBarInterval } from "../../lib/barInterval";
 import { entryBeforeBars, placeTrades, tradeMarker, tradeRange, useBacktestChart } from "../../lib/backtestChart";
 import { CANVAS } from "../../lib/chartCanvas";
 import { CHART_TYPE_LABEL, CHART_TYPES, DOWN, HIGH_LOW, heikinAshi, LINE_COLOR, nextHeikinAshi, priceSeriesData, UP } from "../../lib/chartTypes";
@@ -1498,7 +1500,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     save(pickPreset(state, w));
   };
   /** A Bar Interval picked here, or (`fromGroup`) by another chart of the group sharing it. */
-  const chooseInterval = (interval: (typeof BAR_INTERVALS)[number], fromGroup = false) => {
+  const chooseInterval = (interval: string, fromGroup = false) => {
     const current = stateRef.current;
     if (interval === current.interval) return;
     if (!fromGroup && group && sync?.interval) setLinkInterval(group, interval);
@@ -1666,6 +1668,12 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
               {i}
             </button>
           ))}
+          {isCustomInterval(state.interval) && (
+            <button type="button" className="chart-btn active" aria-pressed title={`${state.interval} bars`}>
+              {state.interval}
+            </button>
+          )}
+          <CustomIntervalInput onPick={(i) => chooseInterval(i)} />
         </div>
         <span className="chart-sep" />
         <select
@@ -1956,6 +1964,44 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
         )}
       </div>
     </div>
+  );
+}
+
+/** A typed Bar Interval (#207): picked on Enter once it reads as one (`3m`, `2h`, `2D`, `3W`), the
+ * field then cleared; one that doesn't is marked and says what an interval may be. */
+function CustomIntervalInput({ onPick }: { onPick: (interval: string) => void }) {
+  const [draft, setDraft] = useState("");
+  const [invalid, setInvalid] = useState(false);
+  return (
+    <input
+      className="chart-select chart-interval-input"
+      type="text"
+      aria-label="Custom Bar Interval"
+      aria-invalid={invalid}
+      placeholder="3m"
+      title={invalid ? `Not a Bar Interval. ${BAR_INTERVAL_RULE}` : `Type a Bar Interval and press Enter. ${BAR_INTERVAL_RULE}`}
+      value={draft}
+      maxLength={6}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        setInvalid(false);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          setDraft("");
+          setInvalid(false);
+        }
+        if (e.key !== "Enter") return;
+        const parsed = parseBarInterval(draft);
+        if (!parsed) {
+          setInvalid(true);
+          return;
+        }
+        onPick(parsed.name);
+        setDraft("");
+      }}
+      onBlur={() => setInvalid(false)}
+    />
   );
 }
 

@@ -59,8 +59,8 @@ import { Router, type Express } from "express";
 import { currentUser, requireApiKey } from "../auth.js";
 import { resolveSetting, type SettingName } from "../config.js";
 import type { Drawing } from "../drawings.js";
+import { isBarInterval } from "../barIntervals.js";
 import {
-  ALERT_BAR_INTERVALS,
   alertInputProblem,
   barStartAt,
   conditionProblemOf,
@@ -155,7 +155,7 @@ async function testWebhook(body: unknown, deps: Pick<WebhookDeps, "fetch" | "loo
   if (problem) return { error: problem };
   const symbol = isAlertSymbol(sent.symbol) ? sent.symbol : "AAPL";
   const price = typeof sent.price === "number" && Number.isFinite(sent.price) ? sent.price : 100;
-  const interval = (ALERT_BAR_INTERVALS as readonly unknown[]).includes(sent.interval) ? (sent.interval as (typeof ALERT_BAR_INTERVALS)[number]) : "1D";
+  const interval = isBarInterval(sent.interval) ? sent.interval : "1D";
   const result = await sendWebhook(
     webhook as AlertWebhook,
     {

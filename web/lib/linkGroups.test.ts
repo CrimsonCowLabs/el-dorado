@@ -65,6 +65,11 @@ describe("readLinkGroups", () => {
     expect(readLinkGroups([1])).toEqual({});
   });
 
+  it("keeps a typed Bar Interval the group shares (#207), and drops one that isn't one", () => {
+    expect(readLinkGroups({ blue: { interval: "2h", sync: {} } }).blue?.interval).toBe("2h");
+    expect(readLinkGroups({ blue: { interval: "120m", sync: {} } }).blue?.interval).toBeUndefined();
+  });
+
   it("gives a group never set the default sync, and none for no group", () => {
     expect(linkSync({}, "blue")).toEqual(DEFAULT_LINK_SYNC);
     expect(linkSync({}, null)).toBeNull();

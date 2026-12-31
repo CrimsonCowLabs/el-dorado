@@ -1,5 +1,6 @@
 import type { EquitySession } from "@crimsoncowlabs/el-dorado-market-calendar";
 import type { Candle } from "./api";
+import { isIntradayInterval } from "./barInterval";
 import { barSession } from "./extendedHours";
 
 /**
@@ -15,13 +16,16 @@ export const LIVE_TICK_RANGES = new Set(["1D", "5D"]);
 
 /**
  * The Bar Intervals that tick live on whatever window they load (#159): 1m and 30m load 1D's
- * and 5D's spans, which tick anyway, and 4h loads 1M's, whose own 1h bars don't.
+ * and 5D's spans, which tick anyway, and 4h loads 1M's, whose own 1h bars don't. A typed minutes
+ * or hours interval (#207) ticks too, as 4h does.
  */
 export const LIVE_TICK_INTERVALS: ReadonlySet<string> = new Set(["1m", "30m", "4h"]);
 
 /** Whether a chart at Chart Window `range` and Bar Interval `interval` ticks live. */
 export function ticksLive(range: string, interval?: string): boolean {
-  return LIVE_TICK_RANGES.has(range) || (interval !== undefined && LIVE_TICK_INTERVALS.has(interval));
+  if (LIVE_TICK_RANGES.has(range)) return true;
+  if (interval === undefined) return false;
+  return LIVE_TICK_INTERVALS.has(interval) || (interval !== "1h" && isIntradayInterval(interval));
 }
 
 /**

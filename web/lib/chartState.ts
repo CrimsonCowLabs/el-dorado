@@ -11,14 +11,18 @@
  * (which keeps the visible span).
  */
 
+import { isBarIntervalName, windowOfInterval } from "./barInterval";
 import { MAX_COMPARED } from "./chartCompare";
 import { CHART_TYPES, type ChartType } from "./chartTypes";
 import { normalizeSymbol } from "./symbol";
 
-/** The Bar Intervals the picker offers: the ones the Price Bar store holds or builds (1m, 30m
- * and 4h from #159). */
+/** The Bar Intervals the picker offers as buttons: the ones the Price Bar store holds or builds
+ * (1m, 30m and 4h from #159). */
 export const BAR_INTERVALS = ["1m", "5m", "15m", "30m", "1h", "4h", "1D", "1W", "1M"] as const;
-export type BarInterval = (typeof BAR_INTERVALS)[number];
+export type BuiltInBarInterval = (typeof BAR_INTERVALS)[number];
+/** A Bar Interval: a built-in one, or one the User typed (#207, `3m`, `2h`, `2D`, `3W`), named as
+ * barInterval.ts writes it. */
+export type BarInterval = string;
 
 /** The Chart Windows, as zoom presets along the chart's bottom. */
 export const CHART_WINDOWS = ["1D", "5D", "1M", "6M", "YTD", "1Y", "5Y", "MAX"] as const;
@@ -27,7 +31,7 @@ export type ChartWindow = (typeof CHART_WINDOWS)[number];
 export { CHART_TYPES, type ChartType };
 
 /** The Bar Interval each Chart Window is served at, so a preset answers with the bars it always has. */
-export const WINDOW_INTERVAL: Record<ChartWindow, BarInterval> = {
+export const WINDOW_INTERVAL: Record<ChartWindow, BuiltInBarInterval> = {
   "1D": "5m",
   "5D": "15m",
   "1M": "1h",
@@ -40,7 +44,7 @@ export const WINDOW_INTERVAL: Record<ChartWindow, BarInterval> = {
 
 /** The Chart Window whose bars a Bar Interval picked on its own loads; older bars load on scroll.
  * 1m, 30m and 4h (#159) load the span of the window they sit beside, at their own interval. */
-export const INTERVAL_WINDOW: Record<BarInterval, ChartWindow> = {
+export const INTERVAL_WINDOW: Record<BuiltInBarInterval, ChartWindow> = {
   "1m": "1D",
   "5m": "1D",
   "15m": "5D",
@@ -51,6 +55,18 @@ export const INTERVAL_WINDOW: Record<BarInterval, ChartWindow> = {
   "1W": "5Y",
   "1M": "MAX",
 };
+
+/** The Chart Window a Bar Interval loads: a built-in one's, or a typed one's by its length as the
+ * built-in ones go (#207: 3m 1D, 20m 5D, 2h 1M, 2D 1Y, 3W 5Y). Null for one that isn't an interval. */
+export function intervalWindow(interval: string): ChartWindow | null {
+  if (Object.hasOwn(INTERVAL_WINDOW, interval)) return INTERVAL_WINDOW[interval as BuiltInBarInterval];
+  return windowOfInterval(interval);
+}
+
+/** Whether an interval is a typed one rather than one of the picker's buttons. */
+export function isCustomInterval(interval: string): boolean {
+  return !(BAR_INTERVALS as readonly string[]).includes(interval) && isBarIntervalName(interval);
+}
 
 /**
  * What the chart shows, once the User has moved it off a preset's span. `range` is a span
@@ -296,9 +312,10 @@ export function readChartState(raw: unknown): ChartState {
   }
   return {
     // A window is loaded at its own Bar Interval, or at one picked that loads it (1m on 1D,
-    // 30m on 5D, 4h on 1M, #159); a saved pair that is neither is put right.
+    // 30m on 5D, 4h on 1M, #159; a typed one on its window, #207); a saved pair that is neither
+    // is put right.
     interval:
-      oneOf(BAR_INTERVALS, raw.interval) && (INTERVAL_WINDOW[raw.interval] === window || WINDOW_INTERVAL[window] === raw.interval)
+      typeof raw.interval === "string" && (intervalWindow(raw.interval) === window || WINDOW_INTERVAL[window] === raw.interval)
         ? raw.interval
         : WINDOW_INTERVAL[window],
     window,
@@ -359,7 +376,9 @@ export function pickPreset(state: ChartState, window: ChartWindow): ChartState {
 /** A Bar Interval picked: the bars it loads, keeping `view`, what the chart showed until now. */
 export function pickInterval(state: ChartState, interval: BarInterval, view: ChartView | null): ChartState {
   if (interval === state.interval) return state;
-  return { ...state, interval, window: INTERVAL_WINDOW[interval], view };
+  const window = intervalWindow(interval);
+  if (window === null) return state;
+  return { ...state, interval, window, view };
 }
 
 /** The Bar Interval to ask the server for the chart's window at (#159): left out (undefined)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyLiveTick, shouldApplyLiveTick } from "./liveTick";
+import { applyLiveTick, shouldApplyLiveTick, ticksLive } from "./liveTick";
 import type { Candle } from "./api";
 
 const baseCandle: Candle = { time: 1_700_000_000, open: 100, high: 102, low: 99, close: 101, volume: 1000 };
@@ -92,5 +92,14 @@ describe("shouldApplyLiveTick", () => {
 
   it("is false in core when the last bar is an extended-hours one (EXT on, before the first core bar)", () => {
     expect(shouldApplyLiveTick({ equitySession: "core", range: "1D", lastCandle: earlyCandle, price: 101.5 })).toBe(false);
+  });
+});
+
+describe("ticksLive (#207)", () => {
+  it("ticks a typed minutes or hours interval live on its window, not a typed days one", () => {
+    expect(ticksLive("1M", "2h")).toBe(true);
+    expect(ticksLive("5D", "20m")).toBe(true);
+    expect(ticksLive("1M")).toBe(false);
+    expect(ticksLive("1Y", "2D")).toBe(false);
   });
 });

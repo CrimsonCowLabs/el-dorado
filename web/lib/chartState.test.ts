@@ -167,6 +167,26 @@ describe("zoom presets and the Bar Interval picker", () => {
     expect(pickInterval(DEFAULT_CHART_STATE, "1D", { latest: { bars: 5 } })).toBe(DEFAULT_CHART_STATE);
   });
 
+  it.each([
+    ["3m", "1D"],
+    ["20m", "5D"],
+    ["2h", "1M"],
+    ["2D", "1Y"],
+    ["3W", "5Y"],
+  ] as const)("picking the typed %s (#207) loads %s's span at it, and asks the server for it", (interval, window) => {
+    const state = pickInterval(DEFAULT_CHART_STATE, interval, null);
+
+    expect(state).toMatchObject({ interval, window });
+    expect(requestedInterval(state)).toBe(interval);
+    expect(readChartState(JSON.parse(JSON.stringify(state)))).toMatchObject({ interval, window });
+  });
+
+  it("picks nothing that isn't an interval, and puts a saved one right", () => {
+    expect(pickInterval(DEFAULT_CHART_STATE, "13h", null)).toBe(DEFAULT_CHART_STATE);
+    expect(readChartState({ window: "1D", interval: "2h" })).toMatchObject({ window: "1D", interval: "5m" });
+    expect(readChartState({ window: "1M", interval: "120m" })).toMatchObject({ window: "1M", interval: "1h" });
+  });
+
 });
 
 // #162: any number of copies of a registered Indicator, each with its own parameters and colours.

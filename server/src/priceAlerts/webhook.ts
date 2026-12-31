@@ -18,6 +18,7 @@
 //
 // `fetch`, the DNS lookup and the wait between tries are passed in, so tests make no network calls.
 import { lookup as dnsLookup } from "node:dns/promises";
+import { parseBarInterval, tradingViewInterval as tradingViewIntervalOf } from "../barIntervals.js";
 import { isIP } from "node:net";
 import type { DeliveryResult, Fetch } from "./delivery.js";
 
@@ -110,10 +111,11 @@ export function blockedAddress(address: string): boolean {
   return false;
 }
 
-/** TradingView's `{{interval}}` for a Bar Interval: minutes as a number, else "1D", "1W", "1M". */
+/** TradingView's `{{interval}}` for a Bar Interval: minutes as a number, else "1D", "1W", "1M"
+ * (a custom one's too, #207: "3", "120", "2D", "3W"). */
 export function tradingViewInterval(interval: string): string {
-  const minutes: Record<string, string> = { "1m": "1", "5m": "5", "15m": "15", "30m": "30", "1h": "60", "4h": "240" };
-  return minutes[interval] ?? interval;
+  const spec = parseBarInterval(interval);
+  return spec ? tradingViewIntervalOf(spec) : interval;
 }
 
 /** A time as TradingView's `{{time}}` writes it: UTC to the second, "2019-08-27T09:56:00Z". */

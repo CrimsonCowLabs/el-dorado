@@ -114,11 +114,29 @@ export async function history(
   barsBefore?: { before: number; bars: number }
 ): Promise<Candle[]> {
   const { interval, limit } = RANGE_TO_KLINE[rangeKey] ?? RANGE_TO_KLINE["6M"];
-  if (barsBefore) return klines(symbol, interval, Math.min(MAX_KLINES, Math.max(1, barsBefore.bars)), barsBefore.before);
+  if (barsBefore) return klinesBefore(symbol, interval, Math.min(MAX_KLINES_BEFORE, Math.max(1, barsBefore.bars)), barsBefore.before);
   // More than one request holds (1m's day, #159): the latest ones, then those before them.
   const latest = await klines(symbol, interval, Math.min(MAX_KLINES, limit));
   if (limit <= MAX_KLINES || latest.length < MAX_KLINES) return latest;
   return [...(await klines(symbol, interval, limit - MAX_KLINES, latest[0].time)), ...latest];
+}
+
+/** The most klines one ask for those before a time pages through: a custom Bar Interval's base
+ * klines over its window and warmup (#207), eight requests. */
+export const MAX_KLINES_BEFORE = 8 * MAX_KLINES;
+
+/** Up to `count` klines at `interval` opening before `before` (epoch seconds), oldest first, in as
+ * many requests of MAX_KLINES as that takes, stopping where Binance has no older ones. */
+async function klinesBefore(symbol: string, interval: string, count: number, before: number): Promise<Candle[]> {
+  let out: Candle[] = [];
+  let end = before;
+  while (out.length < count) {
+    const page = await klines(symbol, interval, Math.min(MAX_KLINES, count - out.length), end);
+    out = [...page, ...out];
+    if (page.length === 0 || page.length < Math.min(MAX_KLINES, count - out.length + page.length)) break;
+    end = page[0].time;
+  }
+  return out;
 }
 
 /** Up to `limit` klines at `interval`, the latest ones or those opening before `before` (epoch seconds). */

@@ -359,6 +359,26 @@ describe("the bars an alert reads", () => {
     await seriesOf({ symbol: "AAPL", interval: "1W", sessions: ["core"], target: { kind: "indicator", of: sma(20), against: { indicator: "ema", params: { length: 9 }, output: "ema" } } }, null, 0, false);
     expect(reads).toEqual([{ symbol: "AAPL", window: "5Y", sessions: "core", warmup: 200 }]);
   });
+
+  it("are read at a custom Bar Interval on the window the chart loads it on (#207)", async () => {
+    history = { bars: [{ time: 0, open: 1, high: 1, low: 1, close: 1, volume: 0 }], windowStart: 0 };
+    const seriesOf = indicatorAlertCalculator({ registry, readHistory });
+    const target = { kind: "indicator" as const, of: sma(20), against: "level" as const };
+    await seriesOf({ symbol: "AAPL", interval: "2h", sessions: ["core", "late"], target }, null, 0, false);
+    await seriesOf({ symbol: "AAPL", interval: "2D", sessions: ["core"], target }, null, 0, false);
+    expect(reads).toEqual([
+      { symbol: "AAPL", window: "1M@2h", sessions: "all", warmup: 20 },
+      { symbol: "AAPL", window: "1Y@2D", sessions: "core", warmup: 20 },
+    ]);
+  });
+
+  it("move a custom intraday interval's last bar with the live quote, as the chart does (#207)", () => {
+    const open = Date.parse("2026-12-29T14:30:00Z") / 1000;
+    const bars = [{ time: open, open: 10, high: 10, low: 10, close: 10, volume: 0 }];
+    const inBar = (open + 3600) * 1000;
+    expect(withLiveTick(bars, { price: 11, source: "x", time: inBar }, "2h", inBar, false)[0].close).toBe(11);
+    expect(withLiveTick(bars, { price: 11, source: "x", time: inBar }, "2D", inBar, false)[0].close).toBe(10);
+  });
 });
 
 describe("an alert of several conditions (#200)", () => {

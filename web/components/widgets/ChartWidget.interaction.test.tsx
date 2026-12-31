@@ -573,6 +573,46 @@ describe("ChartWidget at 1m, 30m and 4h", () => {
   });
 });
 
+// #207: a typed Bar Interval.
+describe("ChartWidget at a typed Bar Interval", () => {
+  const typeInterval = (text: string) => {
+    const field = screen.getByRole("textbox", { name: "Custom Bar Interval" });
+    fireEvent.change(field, { target: { value: text } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    return field;
+  };
+
+  it("picks a typed interval on Enter, asks for its window's span at it, and shows it picked", async () => {
+    show();
+    await loaded();
+
+    const field = typeInterval("120m");
+
+    expect(saved()).toMatchObject({ interval: "2h", window: "1M" });
+    await waitFor(() => expect(historyCalls()).toContain("/api/history/AAPL?range=1M&interval=2h&warmup=200"));
+    expect(screen.getByRole("button", { name: "2h", pressed: true })).toBeTruthy();
+    expect((field as HTMLInputElement).value).toBe("");
+  });
+
+  it("marks one that isn't an interval and picks nothing", async () => {
+    show();
+    await loaded();
+    const before = JSON.stringify(saved());
+
+    const field = typeInterval("13h");
+
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(JSON.stringify(saved())).toBe(before);
+  });
+
+  it("comes back after a reload at a typed interval", async () => {
+    show({ window: "1Y", interval: "2D" });
+    await loaded();
+    expect(historyCalls()[0]).toBe("/api/history/AAPL?range=1Y&interval=2D&warmup=200");
+    expect(screen.getByRole("button", { name: "2D", pressed: true })).toBeTruthy();
+  });
+});
+
 describe("ChartWidget saved state from elsewhere", () => {
   it("shows the view of a Workspace copy saved on another device, arriving after the chart opened", async () => {
     show();

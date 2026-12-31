@@ -357,3 +357,159 @@ describe("price-history service: 1m, 30m and 4h without a store, and for crypto 
     expect(candles).toHaveLength(3);
   });
 });
+
+describe("windowAt: custom Bar Intervals (#207)", () => {
+  it("names a custom interval on the window it loads", () => {
+    expect(windowAt("1D", "3m")).toBe("1D@3m");
+    expect(windowAt("5D", "20m")).toBe("5D@20m");
+    expect(windowAt("1M", "2h")).toBe("1M@2h");
+    expect(windowAt("1M", "90m")).toBe("1M@90m");
+    expect(windowAt("1Y", "2D")).toBe("1Y@2D");
+    expect(windowAt("5Y", "3W")).toBe("5Y@3W");
+    expect(["1D@3m", "1M@2h", "1Y@2D", "5Y@3W"].every(isChartWindow)).toBe(true);
+  });
+
+  it("refuses one on another window, one written another way, or none", () => {
+    expect(windowAt("1M", "3m")).toBeNull();
+    expect(windowAt("1D", "3")).toBeNull();
+    expect(windowAt("1M", "120m")).toBeNull();
+    expect(windowAt("1M", "13h")).toBeNull();
+    expect(windowAt("1Y", "2d")).toBeNull();
+    expect(isChartWindow("1M@3m")).toBe(false);
+    expect(isChartWindow("1D@3")).toBe(false);
+  });
+
+  it("takes the chart's name for a window's own interval", () => {
+    expect(windowAt("1Y", "1D")).toBe("1Y");
+    expect(windowAt("5Y", "1W")).toBe("5Y");
+  });
+});
+
+describe("aggregateBars: custom Bar Intervals (#207)", () => {
+  it("builds 2h bars from 1h ones from 09:30 ET, the session's last one short", () => {
+    const hours = session(HOUR, "2026-12-02", at("2026-12-03T00:00:00Z"));
+    expect(aggregateBars(hours, "2h").map((b) => b.time)).toEqual(
+      ["14:30", "16:30", "18:30", "20:30"].map((t) => at(`2026-12-02T${t}:00Z`))
+    );
+  });
+
+  it("builds 2D bars from daily ones in pairs of trading days", () => {
+    // Mon Jan 5 to Fri Jan 9, 2026: the year's 2nd to 6th trading days.
+    const days = ["05", "06", "07", "08", "09"].map((d, i) => priced(at(`2026-01-${d}T00:00:00Z`), i));
+    const two = aggregateBars(days, "2D");
+    expect(two.map((b) => isoDay(b.time))).toEqual(["2026-01-02", "2026-01-06", "2026-01-08"]);
+    expect(two[1]).toMatchObject({ open: 1, close: 3, high: 4, low: -1, volume: 20 });
+  });
+});
+
+describe("price-history service: custom Bar Intervals (#207)", () => {
+  let store: PriceBarStore;
+  beforeEach(() => {
+    store = openPriceBarStore(":memory:");
+  });
+  afterEach(() => store.close());
+
+  const svc = (s: PriceHistorySources) => createPriceHistoryService(s, { store, now: () => NOW });
+
+  async function fresh(service: ReturnType<typeof svc>, symbol: string, window: string, warmup = 0) {
+    cacheDeletePrefix(`history:${symbol}:`);
+    return service.getHistoryWithFreshness(symbol, window, "core", warmup);
+  }
+
+  it("serves 3m from the stored 1m series, today's session so far", async () => {
+    const yahoo = vi.fn(intradaySource());
+
+    const { candles } = await fresh(svc(sources({ yahoo })), "THREEMIN", "1D@3m");
+
+    expect(yahoo).toHaveBeenCalledWith("THREEMIN", { interval: "1m", from: NOW_S - 4 * DAY });
+    expect(candles).toHaveLength(10);
+    expect(candles[1]).toMatchObject({ time: at("2026-12-03T14:33:00Z"), volume: 30 });
+    expect(store.latestBarTime("THREEMIN", "1m")).not.toBeNull();
+  });
+
+  it("serves 2h from the stored 1h series, from each session's open, with no new storage", async () => {
+    const yahoo = vi.fn(intradaySource());
+
+    const { candles } = await fresh(svc(sources({ yahoo })), "TWOHOUR", "1M@2h");
+
+    expect(yahoo).toHaveBeenCalledWith("TWOHOUR", { interval: "1h", from: at("2026-11-03T00:00:00Z") });
+    expect(candles.filter((b) => isoDay(b.time) === "2026-12-02").map((b) => b.time)).toEqual(
+      ["14:30", "16:30", "18:30", "20:30"].map((t) => at(`2026-12-02T${t}:00Z`))
+    );
+    expect(store.latestBarTime("TWOHOUR", "1h")).toBe(at("2026-12-03T14:30:00Z"));
+  });
+
+  it("serves 2h's warmup bars, read no further back than the 1h series is kept", async () => {
+    const yahoo = vi.fn(intradaySource());
+
+    const result = await fresh(svc(sources({ yahoo })), "TWOHOURWARM", "1M@2h", 200);
+
+    const from = (yahoo.mock.calls[0][1] as { from: number }).from;
+    expect(from).toBeGreaterThanOrEqual(intradayRetentionStart("1h", NOW));
+    expect(result.windowStart).toBeDefined();
+    expect(result.candles.findIndex((b) => b.time === result.windowStart)).toBeGreaterThan(0);
+  });
+
+  it("serves 20m from the stored 5m series over five sessions", async () => {
+    const { candles } = await fresh(svc(sources({ yahoo: intradaySource() })), "TWENTYMIN", "5D@20m");
+
+    const days = new Set(candles.map((b) => isoDay(b.time)));
+    expect(days.size).toBe(5);
+    // 09:30 to 16:00 ET: 19 bars and a short 20th.
+    expect(candles.filter((b) => isoDay(b.time) === "2026-12-02")).toHaveLength(20);
+  });
+
+  it("serves the bars before a time at 2h", async () => {
+    const service = svc(sources({ yahoo: intradaySource() }));
+    const loaded = await fresh(service, "TWOHOURBACK", "1M@2h");
+
+    const older = await service.getBarsBefore("TWOHOURBACK", "1M@2h", loaded.candles[0].time, 8);
+
+    expect(older).toHaveLength(8);
+    // 09:30, 11:30, 13:30 and 15:30 ET.
+    expect(older.every((b) => [570, 690, 810, 930].includes(etClock(new Date(b.time * 1000)).minutes))).toBe(true);
+  });
+
+  it("serves 2D from the stored daily series", async () => {
+    const daily = (from: number) => {
+      const out: Candle[] = [];
+      for (let t = from - (from % DAY); t <= NOW_S; t += DAY) {
+        const wd = new Date(t * 1000).getUTCDay();
+        if (wd !== 0 && wd !== 6 && !HOLIDAYS.includes(isoDay(t)) && isoDay(t) !== "2026-01-01") out.push(priced(t, t / DAY));
+      }
+      return out;
+    };
+    const nasdaq = vi.fn(async (_s: string, req: unknown) => daily((req as { dailyFrom: number }).dailyFrom));
+
+    const { candles } = await fresh(svc(sources({ nasdaq })), "TWODAY", "1Y@2D");
+
+    const times = candles.map((b) => b.time);
+    expect(times.every((t, i) => i === 0 || t > times[i - 1])).toBe(true);
+    // About a year's 250 trading days, two a bar.
+    expect(candles.length).toBeGreaterThan(120);
+    expect(candles.length).toBeLessThan(135);
+    // 2026's first two trading days (Jan 2 and 5) are one bar.
+    const jan = candles.find((b) => isoDay(b.time) === "2026-01-02")!;
+    expect(jan.volume).toBe(20);
+    expect(candles.some((b) => isoDay(b.time) === "2026-01-05")).toBe(false);
+  });
+});
+
+describe("price-history service: custom Bar Intervals for crypto (#207)", () => {
+  const svc = (s: PriceHistorySources) => createPriceHistoryService(s, { now: () => NOW });
+
+  it("builds crypto's 2h bars from Binance's 1h klines on the UTC clock", async () => {
+    const binance = vi.fn(async (_symbol: string, request: unknown) => {
+      const { before, bars } = request as { before: number; bars: number };
+      const last = Math.floor((before - 1) / HOUR) * HOUR;
+      return Array.from({ length: bars }, (_, i) => priced(last - (bars - 1 - i) * HOUR, i));
+    });
+
+    const candles = await svc(sources({ binance })).getHistory("BTC", "1M@2h");
+
+    expect(binance).toHaveBeenCalledWith("BTC", expect.objectContaining({ window: "1M" }));
+    expect(candles.every((b) => b.time % (2 * HOUR) === 0)).toBe(true);
+    expect(candles.at(-1)!.time).toBe(at("2026-12-03T14:00:00Z"));
+    expect(candles[0].time).toBeLessThanOrEqual(NOW_S - 30 * DAY);
+  });
+});

@@ -116,6 +116,16 @@
   color: var(--cw-text);
 }
 
+/* A typed Bar Interval (#207), after the picker's buttons. */
+.chart-widget .chart-interval-input {
+  width: 3.5em;
+  cursor: text;
+  border-bottom-color: var(--cw-rule);
+}
+.chart-widget .chart-interval-input[aria-invalid="true"] {
+  border-bottom-color: var(--cw-red);
+}
+
 /* The volume profile's row count (#169), beside its VP button. */
 .chart-widget .chart-profile-rows {
   width: 4.5em;

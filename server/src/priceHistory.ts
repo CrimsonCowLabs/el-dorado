@@ -18,6 +18,18 @@ import {
 } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { marketDataSourceRegistry, priceBarsFromSource, type PriceBarSource } from "./plugins/marketDataSources.js";
 import { createPacer, type Pacer } from "./concurrency.js";
+import {
+  coreBarsPerDay,
+  dayBarStart,
+  intervalWindow,
+  intradayBarStart,
+  isIntradayInterval,
+  parseBarInterval,
+  type BarClock,
+  type BarIntervalSpec,
+} from "./barIntervals.js";
+
+export type { BarClock } from "./barIntervals.js";
 
 /**
  * The price-history service (issue eodgooch/OpenTerminal#157): the one place that turns a symbol
@@ -81,18 +93,45 @@ const OWN_INTERVAL: Record<string, string> = {
   MAX: "1mo",
 };
 
+/** The Bar Interval each Chart Window is served at by default, as the chart names it. */
+const CHART_OWN_INTERVAL: Record<string, string> = {
+  "1D": "5m",
+  "5D": "15m",
+  "1M": "1h",
+  "6M": "1D",
+  YTD: "1D",
+  "1Y": "1D",
+  "5Y": "1W",
+  MAX: "1M",
+};
+
 /**
  * The window key for `window` served at Bar Interval `interval` (#159): the
  * window itself when `interval` is left out or is the window's own, its
- * `<window>@<interval>` key for 1m on 1D, 30m on 5D and 4h on 1M, and null for
- * any other pair (or a window the service doesn't know).
+ * `<window>@<interval>` key for 1m on 1D, 30m on 5D and 4h on 1M, and for a
+ * custom interval (#207) on the window it loads (`1D@3m`, `5D@20m`, `1M@2h`,
+ * `1Y@2D`, `5Y@3W`), and null for any other pair (or a window the service
+ * doesn't know, or an interval that isn't one).
  */
 export function windowAt(window: string, interval?: string): ChartWindow | null {
   if (!Object.hasOwn(OWN_INTERVAL, window)) return null;
-  if (interval === undefined || OWN_INTERVAL[window] === interval) return window;
-  return Object.hasOwn(OTHER_INTERVAL_WINDOWS, interval) && OTHER_INTERVAL_WINDOWS[interval as OtherInterval] === window
-    ? `${window}@${interval}`
-    : null;
+  if (interval === undefined || OWN_INTERVAL[window] === interval || CHART_OWN_INTERVAL[window] === interval) return window;
+  if (Object.hasOwn(OTHER_INTERVAL_WINDOWS, interval)) {
+    return OTHER_INTERVAL_WINDOWS[interval as OtherInterval] === window ? `${window}@${interval}` : null;
+  }
+  const spec = parseBarInterval(interval);
+  if (!spec || spec.builtIn || spec.name !== interval || intervalWindow(spec) !== window) return null;
+  return `${window}@${spec.name}`;
+}
+
+/** The custom Bar Interval (#207) a window key is served at (`1D@3m`'s 3m), or null for any
+ * other key. */
+export function customInterval(window: ChartWindow): BarIntervalSpec | null {
+  const at = window.indexOf("@");
+  if (at === -1) return null;
+  const spec = parseBarInterval(window.slice(at + 1));
+  if (!spec || spec.builtIn || spec.name !== window.slice(at + 1) || intervalWindow(spec) !== window.slice(0, at)) return null;
+  return spec;
 }
 
 /** The Chart Window a window key spans: "1D" for both 1D and `1D@1m`. */
@@ -481,16 +520,13 @@ const DAILY_STORE_WINDOWS = new Set(["6M", "YTD", "1Y"]);
 /** The Bar Intervals a stored series is aggregated into on read: the daily
  * series into weekly and monthly bars, the 5-minute series into 15-minute and
  * 30-minute ones, the 1-hour series into 4-hour ones (#159). */
-export type AggregateInterval = "15m" | "30m" | "4h" | "1wk" | "1mo";
+export type AggregateInterval = "15m" | "30m" | "4h" | "1wk" | "1mo" | `${number}${"m" | "h" | "D" | "W"}`;
 
-/**
- * Where a 4h bar starts (#159): `market` counts four hours from the open of the
- * Market Session a bar starts in, as TradingView does for US stocks (09:30 and
- * 13:30 in `core`, 04:00 and 08:00 in `early`, 16:00 in `late`), so no 4h bar
- * mixes two sessions and a session's last one can be short; `utc` is the clock's
- * 4-hour grid, for crypto, which trades around the clock.
- */
-export type BarClock = "market" | "utc";
+// Where a 4h bar starts (#159), and any custom one (#207), is a BarClock
+// (barIntervals.ts): `market` counts from the open of the Market Session a bar
+// starts in, as TradingView does for US stocks (4h at 09:30 and 13:30 in `core`,
+// 04:00 and 08:00 in `early`, 16:00 in `late`), so no bar mixes two sessions and
+// a session's last one can be short; `utc` is crypto's, from UTC midnight.
 
 /** Chart Windows served by aggregating the stored 1d series into longer bars
  * on read (issue eodgooch/OpenTerminal#160), and the Bar Interval each is shown at. */
@@ -511,8 +547,10 @@ export const MAX_BARS_BEFORE = 1000;
  * windows at another Bar Interval (#159). */
 const BARS_BEFORE_WINDOWS = new Set(["1D", "5D", "1M", "6M", "YTD", "1Y", "5Y", "MAX", "1D@1m", "5D@30m", "1M@4h"]);
 
+/** Whether a window key is one the service serves: a Chart Window, or one at another Bar
+ * Interval (#159), custom ones too (#207). */
 export function isChartWindow(window: string): boolean {
-  return BARS_BEFORE_WINDOWS.has(window);
+  return BARS_BEFORE_WINDOWS.has(window) || customInterval(window) !== null;
 }
 
 /** Calendar days that hold at least `bars` daily bars: five trading days a
@@ -533,8 +571,12 @@ function dailyWarmupDays(bars: number): number {
 function warmupReadFrom(window: ChartWindow, from: number, warmup: number): number | null {
   if (!hasWarmupBars(window)) return null;
   if (isDailyStoreWindow(window)) return from - dailyWarmupDays(warmup) * DAY_SECONDS;
-  if (AGGREGATED_STORE_WINDOWS[window] === "1wk") return from - warmup * WEEK_SECONDS;
-  const intraday = INTRADAY_STORE_WINDOWS[window];
+  if (storeAggregate(window) === "1wk") return from - warmup * WEEK_SECONDS;
+  // Custom days and weeks (#207): as many of their days, or weeks, as `warmup` bars hold.
+  const custom = customInterval(window);
+  if (custom?.unit === "D") return from - dailyWarmupDays(warmup * custom.count) * DAY_SECONDS;
+  if (custom?.unit === "W") return from - warmup * custom.count * WEEK_SECONDS;
+  const intraday = intradaySpec(window);
   if (intraday) return from - intradayWarmupDays(intraday, warmup) * DAY_SECONDS;
   return null;
 }
@@ -548,7 +590,7 @@ function intradayWarmupDays(spec: IntradayWindowSpec, warmup: number): number {
  * for: every window but MAX, which already holds all the history there is
  * (and a window key the service doesn't know, which serves itself alone). */
 function hasWarmupBars(window: ChartWindow): boolean {
-  return isDailyStoreWindow(window) || AGGREGATED_STORE_WINDOWS[window] === "1wk" || isIntradayStoreWindow(window);
+  return isDailyStoreWindow(window) || (storeAggregate(window) !== undefined && window !== "MAX") || isIntradayStoreWindow(window);
 }
 
 /** How far back the first fetch of a symbol's daily series reaches: the
@@ -584,7 +626,16 @@ export function isDailyStoreWindow(window: ChartWindow): boolean {
 /** Whether a Chart Window is served from the stored daily series: sliced
  * (6M, YTD, 1Y) or aggregated (5Y, MAX). */
 export function isStoreWindow(window: ChartWindow): boolean {
-  return isDailyStoreWindow(window) || Object.hasOwn(AGGREGATED_STORE_WINDOWS, window);
+  return isDailyStoreWindow(window) || storeAggregate(window) !== undefined;
+}
+
+/** The longer bars a window served from the stored daily series aggregates its daily bars
+ * into: 5Y's weeks, MAX's months, a custom interval's days or weeks (#207, `1Y@2D`, `5Y@3W`);
+ * undefined for one it slices (6M, YTD, 1Y) or any other. */
+function storeAggregate(window: ChartWindow): AggregateInterval | undefined {
+  if (Object.hasOwn(AGGREGATED_STORE_WINDOWS, window)) return AGGREGATED_STORE_WINDOWS[window];
+  const custom = customInterval(window);
+  return custom && !isIntradayInterval(custom) ? (custom.name as AggregateInterval) : undefined;
 }
 
 /**
@@ -621,7 +672,16 @@ function cutToWarmup(result: HistoryResult, windowFrom: number, warmup: number):
 export function periodStart(time: number, interval: AggregateInterval, clock: BarClock = "market"): number {
   if (interval === "15m") return Math.floor(time / 900) * 900;
   if (interval === "30m") return Math.floor(time / 1800) * 1800;
-  if (interval === "4h") return clock === "utc" ? Math.floor(time / 14_400) * 14_400 : sessionFourHourStart(time);
+  if (interval === "4h") return intradayBarStart(time, 240, clock);
+  if (interval !== "1wk" && interval !== "1mo") {
+    // A custom interval (#207): minutes and hours from the Market Session's open (or UTC
+    // midnight for crypto), days and weeks from the year's first (barIntervals.ts).
+    const spec = parseBarInterval(interval);
+    if (!spec) throw new Error(`not a Bar Interval: ${interval}`);
+    if (isIntradayInterval(spec)) return intradayBarStart(time, spec.seconds / 60, clock);
+    const date = new Date(Math.floor(time / DAY_SECONDS) * DAY_SECONDS * 1000).toISOString().slice(0, 10);
+    return Date.parse(`${dayBarStart(spec, date, clock === "utc")}T00:00:00Z`) / 1000;
+  }
   const day = Math.floor(time / DAY_SECONDS);
   if (interval === "1wk") {
     // 1970-01-01 was a Thursday, three days after a Monday.
@@ -630,22 +690,6 @@ export function periodStart(time: number, interval: AggregateInterval, clock: Ba
   }
   const date = new Date(day * DAY_SECONDS * 1000);
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1) / 1000;
-}
-
-/** Where the 4h bar a time falls in starts, on the `market` clock: whole
- * 4-hour steps from the open of the Market Session the time is in (ADR-0012's
- * sessions, through the market calendar). A time in no session (`closed`) falls
- * back to the clock's 4-hour grid. */
-function sessionFourHourStart(time: number): number {
-  const at = new Date(time * 1000);
-  const { equity } = marketSession(at);
-  const day = tradingDayOf(at);
-  const session = day === null ? undefined : tradingDaySessions(day)?.find((s) => s.equity === equity);
-  if (!session) return Math.floor(time / 14_400) * 14_400;
-  const minutes = etMinutesSinceMidnight(at);
-  // An overnight session opens the evening before its trading day.
-  const sinceOpen = (minutes - session.open + 1440) % 1440;
-  return Math.floor(time / 60) * 60 - (sinceOpen % 240) * 60;
 }
 
 /** Aggregates bars (oldest first) into longer ones: daily bars into weekly or
@@ -674,12 +718,16 @@ export function aggregateBars(daily: PriceBar[], interval: AggregateInterval, cl
  * window's start for 6M/YTD/1Y; for 5Y the Monday of the week five calendar
  * years back, so its first weekly bar is a whole week; for MAX everything. */
 export function storeWindowStart(window: ChartWindow, now: Date): number {
-  if (window === "MAX") return FULL_HISTORY_FROM;
-  if (window === "5Y") {
+  const base = baseWindow(window);
+  // A custom interval's window (#207) starts on one of its bars, so its first is whole.
+  const custom = customInterval(window);
+  const whole = (start: number) => (custom ? periodStart(start, custom.name as AggregateInterval) : start);
+  if (base === "MAX") return FULL_HISTORY_FROM;
+  if (base === "5Y") {
     const { year, month, day } = etCalendarDate(now);
-    return periodStart(Date.UTC(year - 5, month, day) / 1000, "1wk");
+    return whole(periodStart(Date.UTC(year - 5, month, day) / 1000, "1wk"));
   }
-  return dailyWindowStart(window, now);
+  return whole(dailyWindowStart(base, now));
 }
 
 /** Today's calendar date on the ET wall clock (from the market calendar,
@@ -808,6 +856,13 @@ export class NoIntervalBarsError extends Error {
 /** The window keys whose Bar Interval not every source serves, and that interval: an empty one
  * is answered with NoIntervalBarsError (#159). */
 const NOT_ALWAYS_SERVED: Record<string, string> = { "1D@1m": "1m" };
+
+/** The interval not every source serves that a window key reads, if any: 1D@1m's 1m, and a custom
+ * interval built from 1m bars (#207). */
+function notAlwaysServed(window: ChartWindow): string | undefined {
+  if (Object.hasOwn(NOT_ALWAYS_SERVED, window)) return NOT_ALWAYS_SERVED[window];
+  return customInterval(window)?.base === "1m" ? "1m" : undefined;
+}
 
 /** A Price Bar source's error that says it has no bars of the interval asked for: a plugin
  * source answering none (priceBarsFromSource), or a daily-only provider refusing. */
@@ -1000,13 +1055,42 @@ const INTRADAY_STORE_WINDOWS: Record<string, IntradayWindowSpec> = {
   },
 };
 
+/** A custom intraday interval's windows (#207), built once each. */
+const customIntradaySpecs = new Map<string, IntradayWindowSpec>();
+
+/**
+ * The stored series a window key reads and how it is shaped: an intraday Chart Window's, or a
+ * custom minutes or hours interval's (#207) on the window it loads. That one reads its base series
+ * (1m, 5m or 1h) over the window's span (1D's latest trading day, 5D's latest five, 1M's month)
+ * and aggregates it into its bars, each Market Session's counted from its open (crypto's from UTC
+ * midnight), as 4h is.
+ */
+function intradaySpec(window: ChartWindow): IntradayWindowSpec | undefined {
+  if (Object.hasOwn(INTRADAY_STORE_WINDOWS, window)) return INTRADAY_STORE_WINDOWS[window];
+  const known = customIntradaySpecs.get(window);
+  if (known) return known;
+  const custom = customInterval(window);
+  if (!custom || !isIntradayInterval(custom)) return undefined;
+  const base = baseWindow(window);
+  const days = base === "1D" ? 1 : base === "5D" ? 5 : null;
+  const name = custom.name as AggregateInterval;
+  const spec: IntradayWindowSpec = {
+    interval: custom.base as IntradayInterval,
+    start: days === 1 ? (now) => daysBack(now, 4) : days === 5 ? (now) => daysBack(now, 10) : monthBack,
+    shape: (bars, lastDays, clock) => aggregateBars(days === null ? bars : lastDays(bars, days), name, clock),
+    coreBarsPerDay: coreBarsPerDay(custom.seconds / 60),
+  };
+  customIntradaySpecs.set(window, spec);
+  return spec;
+}
+
 export function isIntradayStoreWindow(window: ChartWindow): boolean {
-  return Object.hasOwn(INTRADAY_STORE_WINDOWS, window);
+  return intradaySpec(window) !== undefined;
 }
 
 /** Whether a window key names a Chart Window at a Bar Interval other than its own (#159). */
 function isOtherIntervalWindow(window: ChartWindow): boolean {
-  return window !== baseWindow(window) && isIntradayStoreWindow(window);
+  return window !== baseWindow(window) && (isIntradayStoreWindow(window) || isStoreWindow(window));
 }
 
 /** The Bar Interval, in seconds, each Chart Window with warmup bars is shown
@@ -1030,7 +1114,7 @@ const SHOWN_BAR_SECONDS: Record<string, number> = {
  * are just `warmup` intervals back. One interval more covers a partial first
  * period (a 15m quarter), which the cut then drops. */
 function aroundTheClockReadFrom(window: ChartWindow, from: number, warmup: number): number | null {
-  const seconds = SHOWN_BAR_SECONDS[window];
+  const seconds = Object.hasOwn(SHOWN_BAR_SECONDS, window) ? SHOWN_BAR_SECONDS[window] : customInterval(window)?.seconds;
   return hasWarmupBars(window) && seconds !== undefined ? from - (warmup + 1) * seconds : null;
 }
 
@@ -1060,6 +1144,20 @@ const AROUND_THE_CLOCK: DayCounting = {
   everyDay: aroundTheClock,
   readFrom: aroundTheClockReadFrom,
   clock: "utc",
+};
+
+/** The Binance window whose klines are at each base series' interval, asked for a custom Bar
+ * Interval's (#207), and each base's length in seconds. */
+const BINANCE_BASE_WINDOW: Record<BarIntervalSpec["base"], string> = { "1m": "1D@1m", "5m": "1D", "1h": "1M", "1d": "1Y" };
+const BASE_SECONDS: Record<BarIntervalSpec["base"], number> = { "1m": 60, "5m": 300, "1h": 3600, "1d": DAY_SECONDS };
+
+/** How far back crypto's window at a custom interval reaches (#207), by the window it loads. */
+const CUSTOM_SPAN_SECONDS: Record<string, number> = {
+  "1D": DAY_SECONDS,
+  "5D": 5 * DAY_SECONDS,
+  "1M": 30 * DAY_SECONDS,
+  "1Y": 365 * DAY_SECONDS,
+  "5Y": 5 * 365 * DAY_SECONDS,
 };
 
 /** A Chart Window's Price Bars and, when it has warmup bars, the time of its first bar. */
@@ -1112,13 +1210,14 @@ function shapeDailyWindow(
   candles: Candle[],
   from: number,
   readFrom: number | null,
-  warmup: number
+  warmup: number,
+  clock: BarClock = "market"
 ): WindowBars {
   const byTime = new Map<number, PriceBar>();
   for (const b of candles.map(toDailyBar)) if (b.time >= (readFrom ?? from)) byTime.set(b.time, b);
   const daily = [...byTime.values()].sort((a, b) => a.time - b.time);
-  const aggregate = AGGREGATED_STORE_WINDOWS[window];
-  const shaped = aggregate ? aggregateBars(daily, aggregate) : daily;
+  const aggregate = storeAggregate(window);
+  const shaped = aggregate ? aggregateBars(daily, aggregate, clock) : daily;
   if (readFrom === null) return { candles: shaped };
   const cut = sliceWithWarmup(shaped, from, warmup);
   return cut.windowStart === null ? { candles: cut.candles } : { candles: cut.candles, windowStart: cut.windowStart };
@@ -1285,10 +1384,11 @@ export function createPriceHistoryService(
     shape: (candles: Candle[]) => WindowBars;
   } | null {
     if (isIntradayStoreWindow(window)) {
-      const spec = INTRADAY_STORE_WINDOWS[window];
+      const spec = intradaySpec(window)!;
       const start = spec.start(now());
       const readFrom = warmup > 0 ? days.readFrom(window, start, warmup) : null;
-      const from = readFrom ?? start;
+      // Never further back than the store keeps its bars (1m's 30 days, #159).
+      const from = Math.max(readFrom ?? start, intradayRetentionStart(spec.interval, now()));
       return {
         request: { symbol, interval: spec.interval, from },
         sessions,
@@ -1307,7 +1407,7 @@ export function createPriceHistoryService(
         request: { symbol, interval: "1d", from: readFrom ?? from },
         sessions: "core",
         warmed: readFrom !== null,
-        shape: (candles) => shapeDailyWindow(window, candles, from, readFrom, warmup),
+        shape: (candles) => shapeDailyWindow(window, candles, from, readFrom, warmup, days.clock),
       };
     }
     return null;
@@ -1409,6 +1509,35 @@ export function createPriceHistoryService(
       );
       return { candles };
     }
+  }
+
+  /** Crypto's bars at a custom Bar Interval (#207), from Binance's klines at the interval's base
+   * (1m, 5m, 1h or 1d) up to `count` of them opening before `before`, aggregated on the UTC
+   * clock; the oldest bar is left out unless the klines start it, so every bar is whole. */
+  async function cryptoCustomBars(symbol: string, custom: BarIntervalSpec, before: number, count: number): Promise<PriceBar[]> {
+    const klines = [...(await sources.binance(symbol, { window: BINANCE_BASE_WINDOW[custom.base], before, bars: count }))]
+      .filter((c) => c.time < before)
+      .sort((a, b) => a.time - b.time);
+    const bars = aggregateBars(
+      klines.map((c) => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume ?? 0 })),
+      custom.name as AggregateInterval,
+      "utc"
+    );
+    return bars.length > 0 && bars[0].time < klines[0].time ? bars.slice(1) : bars;
+  }
+
+  /** Crypto's window at a custom Bar Interval (#207): its window's span (1D a day, 5D five, 1M
+   * thirty, 1Y a year, 5Y five) to now, from the bar holding its start, with up to `warmup` bars
+   * before it, read in the same klines. */
+  async function cryptoCustomWindow(symbol: string, window: ChartWindow, custom: BarIntervalSpec, warmup: number): Promise<WindowBars> {
+    const nowS = Math.floor(now().getTime() / 1000);
+    const step = BASE_SECONDS[custom.base];
+    const from = periodStart(nowS - CUSTOM_SPAN_SECONDS[baseWindow(window)], custom.name as AggregateInterval, "utc");
+    const count = Math.ceil((nowS - from) / step) + 1 + (warmup + 1) * Math.ceil(custom.seconds / step);
+    const bars = await cryptoCustomBars(symbol, custom, nowS + step, Math.min(binance.MAX_KLINES_BEFORE, count));
+    if (warmup === 0) return { candles: bars.filter((b) => b.time >= from) };
+    const cut = sliceWithWarmup(bars, from, warmup);
+    return cut.windowStart === null ? { candles: cut.candles } : { candles: cut.candles, windowStart: cut.windowStart };
   }
 
   /** The built-in equity sources that serve a range, for a no-store window's
@@ -1655,7 +1784,7 @@ export function createPriceHistoryService(
     warmup: number
   ): Promise<HistoryResult> {
     const from = storeWindowStart(window, now());
-    const aggregate = AGGREGATED_STORE_WINDOWS[window];
+    const aggregate = storeAggregate(window);
     const shape = (daily: PriceBar[]) => (aggregate ? aggregateBars(daily, aggregate) : daily);
     const readFrom = warmup > 0 ? warmupReadFrom(window, from, warmup) : null;
     const coveredFrom = store.coveredFrom(symbol, "1d");
@@ -1870,10 +1999,12 @@ export function createPriceHistoryService(
     sessions: Sessions,
     warmup: number
   ): Promise<HistoryResult> {
-    const spec = INTRADAY_STORE_WINDOWS[window];
+    const spec = intradaySpec(window)!;
     const start = spec.start(now());
     const readFrom = warmup > 0 ? warmupReadFrom(window, start, warmup) : null;
-    const from = readFrom ?? start;
+    // Never further back than the store keeps the series (a custom interval's warmup, #207), so
+    // the bars pruned after a fetch are never asked for again.
+    const from = Math.max(readFrom ?? start, intradayRetentionStart(spec.interval, now()));
     const fetchStartedAt = now().getTime();
     const fetched: SeriesFetch = intradayPlan(symbol, store, spec.interval, from)
       ? await fetchIntradaySeries(symbol, store, spec.interval, from)
@@ -1898,7 +2029,7 @@ export function createPriceHistoryService(
    * stored series' TTL, or the memory cache's TTL for one not stored. */
   function freshForMs(window: ChartWindow, store: PriceBarStore | undefined): number {
     if (store && isStoreWindow(window)) return dailySeriesTtlMs;
-    if (store && isIntradayStoreWindow(window)) return INTRADAY_SERIES_TTL_MS[INTRADAY_STORE_WINDOWS[window].interval];
+    if (store && isIntradayStoreWindow(window)) return INTRADAY_SERIES_TTL_MS[intradaySpec(window)!.interval];
     return isIntradayWindow(window) ? INTRADAY_HISTORY_TTL : HISTORY_TTL;
   }
 
@@ -1916,19 +2047,19 @@ export function createPriceHistoryService(
   ): Promise<HistoryResult> {
     const symbol = rawSymbol.toUpperCase();
     const warmup = Math.min(MAX_WARMUP_BARS, Math.max(0, Math.floor(warmupAsked)));
-    const notAlwaysServed = NOT_ALWAYS_SERVED[window];
+    const notAlwaysServedInterval = notAlwaysServed(window);
     const noBarsKey = `${symbol}:${window}`;
     // A symbol just found to have no bars at such an interval isn't asked of the sources again for a while.
     const noBars = noIntervalBarsUntil.get(noBarsKey);
-    if (notAlwaysServed && noBars !== undefined && now().getTime() < noBars) {
-      throw new NoIntervalBarsError(symbol, notAlwaysServed);
+    if (notAlwaysServedInterval && noBars !== undefined && now().getTime() < noBars) {
+      throw new NoIntervalBarsError(symbol, notAlwaysServedInterval);
     }
     let result: HistoryResult;
     try {
       result = await loadHistory(symbol, window, sessions, warmup);
       // No bars in the window at an interval not every source serves: none of them serves it.
-      if (notAlwaysServed && result.candles.length === 0) {
-        throw new NoIntervalBarsError(symbol, notAlwaysServed);
+      if (notAlwaysServedInterval && result.candles.length === 0) {
+        throw new NoIntervalBarsError(symbol, notAlwaysServedInterval);
       }
     } catch (err) {
       if (err instanceof NoIntervalBarsError) {
@@ -1981,7 +2112,10 @@ export function createPriceHistoryService(
     const value = await cached<HistoryResult | Candle[]>(key, ttl, () => {
       if (binance.CRYPTO_SYMBOLS.has(symbol)) {
         // Crypto trades around the clock: it has no Market Sessions to keep to.
-        const builtIn = () => withBarsBefore(sources.binance, symbol, window, warmup);
+        const custom = customInterval(window);
+        const builtIn = custom
+          ? () => cryptoCustomWindow(symbol, window, custom, warmup)
+          : () => withBarsBefore(sources.binance, symbol, window, warmup);
         return loadedNow(notStored(symbol, window, AROUND_THE_CLOCK, "all", warmup, builtIn));
       }
       if (isVix(symbol)) {
@@ -2112,7 +2246,14 @@ export function createPriceHistoryService(
     const shown: Sessions = isIntradayStoreWindow(window) ? sessions : "core";
     const lastBefore = <T extends { time: number }>(candles: T[]) => candles.filter((c) => c.time < before).slice(-bars);
     return cached(`history-before:${symbol}:${window}:${shown}:${before}:${bars}`, HISTORY_TTL, async () => {
-      if (binance.CRYPTO_SYMBOLS.has(symbol)) return lastBefore(await sources.binance(symbol, { window, before, bars }));
+      if (binance.CRYPTO_SYMBOLS.has(symbol)) {
+        const custom = customInterval(window);
+        if (custom) {
+          const count = (bars + 1) * Math.ceil(custom.seconds / BASE_SECONDS[custom.base]);
+          return lastBefore(await cryptoCustomBars(symbol, custom, before, Math.min(binance.MAX_KLINES_BEFORE, count)));
+        }
+        return lastBefore(await sources.binance(symbol, { window, before, bars }));
+      }
       if (isVix(symbol)) return lastBefore(await sources.vix(symbol, { window, before, bars }));
       const store = getStore();
       if (store && isStoreWindow(window)) return lastBefore(await storedDailyBefore(symbol, window, before));
@@ -2132,7 +2273,7 @@ export function createPriceHistoryService(
       throw err;
     }
     const older = daily.filter((b) => b.time < before);
-    const aggregate = AGGREGATED_STORE_WINDOWS[window];
+    const aggregate = storeAggregate(window);
     return aggregate ? aggregateBars(older, aggregate) : older;
   }
 
@@ -2147,7 +2288,7 @@ export function createPriceHistoryService(
     before: number,
     sessions: Sessions
   ): Promise<PriceBar[]> {
-    const spec = INTRADAY_STORE_WINDOWS[window];
+    const spec = intradaySpec(window)!;
     const keepFrom = intradayRetentionStart(spec.interval, now());
     const covered = store.coveredFrom(symbol, spec.interval);
     // Once fetched from there, the series is recorded complete from there, even when the
@@ -2176,7 +2317,7 @@ export function createPriceHistoryService(
     bars: number,
     sessions: Sessions
   ): Promise<PriceBar[]> {
-    const spec = INTRADAY_STORE_WINDOWS[window];
+    const spec = intradaySpec(window);
     if (spec) {
       const reach = before - dailyWarmupDays(Math.ceil(bars / spec.coreBarsPerDay)) * DAY_SECONDS;
       // 1m bars are never asked for from further back than the store keeps them (#159).
@@ -2190,9 +2331,18 @@ export function createPriceHistoryService(
       const inRange = toIntradayBars(candles, spec.interval).filter((b) => b.time >= from && b.time < before);
       return spec.shape(inSessions(inRange, sessions), everyTradingDay, "market");
     }
-    const aggregate = AGGREGATED_STORE_WINDOWS[window];
+    const aggregate = storeAggregate(window);
+    const custom = customInterval(window);
     const reach =
-      aggregate === "1mo" ? (bars + 1) * 31 * DAY_SECONDS : aggregate === "1wk" ? (bars + 1) * WEEK_SECONDS : dailyWarmupDays(bars) * DAY_SECONDS;
+      aggregate === "1mo"
+        ? (bars + 1) * 31 * DAY_SECONDS
+        : aggregate === "1wk"
+        ? (bars + 1) * WEEK_SECONDS
+        : custom?.unit === "W"
+        ? (bars + 1) * custom.count * WEEK_SECONDS
+        : custom?.unit === "D"
+        ? dailyWarmupDays((bars + 1) * custom.count) * DAY_SECONDS
+        : dailyWarmupDays(bars) * DAY_SECONDS;
     const from = Math.max(FULL_HISTORY_FROM, before - reach);
     const request: MarketDataBarsRequest = { symbol, interval: "1d", from };
     const candles = await withFallback([

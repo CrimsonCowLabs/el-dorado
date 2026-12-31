@@ -30,13 +30,14 @@ import {
   type IndicatorRegistry,
   type RegisteredIndicator,
 } from "../indicators/registry.js";
-import type { Sessions } from "../priceHistory.js";
+import { windowAt, type Sessions } from "../priceHistory.js";
+import { intervalWindow, isIntradayInterval, parseBarInterval, type BUILT_IN_BAR_INTERVALS } from "../barIntervals.js";
 import { barKey, barKeyOfBar, type AlertBarInterval, type AlertQuote, type IndicatorLineRef, type IndicatorTarget, type PriceAlertInput } from "./alerts.js";
 import type { Condition } from "./conditions.js";
 
 /** The Chart Window each Bar Interval's bars are read from, as the chart's interval picker loads
  * them (INTERVAL_WINDOW), in priceHistory's window keys (windowAt). */
-export const INDICATOR_ALERT_WINDOWS: Record<AlertBarInterval, string> = {
+export const INDICATOR_ALERT_WINDOWS: Record<(typeof BUILT_IN_BAR_INTERVALS)[number], string> = {
   "1m": "1D@1m",
   "5m": "1D",
   "15m": "5D",
@@ -48,17 +49,34 @@ export const INDICATOR_ALERT_WINDOWS: Record<AlertBarInterval, string> = {
   "1M": "MAX",
 };
 
+/** The window key an alert's Bar Interval reads its bars from: a built-in one's above, a custom
+ * one's (#207) on the window it loads, as the chart's picker loads it (`1M@2h`, `1Y@2D`). */
+export function alertWindow(interval: AlertBarInterval): string {
+  if (Object.hasOwn(INDICATOR_ALERT_WINDOWS, interval)) return INDICATOR_ALERT_WINDOWS[interval as keyof typeof INDICATOR_ALERT_WINDOWS];
+  const spec = parseBarInterval(interval);
+  const window = spec ? windowAt(intervalWindow(spec), spec.name) : null;
+  if (window === null) throw new Error(`not a Bar Interval: ${interval}`);
+  return window;
+}
+
 /** The Chart Windows with extended-hours bars, the chart's EXT_RANGES (web/lib/extendedHours.ts). */
 const EXT_WINDOWS = new Set(["1D", "5D", "1M"]);
 
 /** The Bar Intervals whose chart moves its last bar with the live quote (web/lib/liveTick.ts):
- * those of the 1D and 5D windows, and 1m, 30m and 4h on whatever window they load. */
+ * those of the 1D and 5D windows, 1m, 30m and 4h on whatever window they load, and every custom
+ * minutes or hours one (#207). */
 const LIVE_TICK_INTERVALS: ReadonlySet<AlertBarInterval> = new Set(["1m", "5m", "15m", "30m", "4h"]);
+
+function ticksLive(interval: AlertBarInterval): boolean {
+  if (LIVE_TICK_INTERVALS.has(interval)) return true;
+  const spec = parseBarInterval(interval);
+  return spec !== null && !spec.builtIn && isIntradayInterval(spec);
+}
 
 /** The sessions the bars are read in: `all` on an intraday window when the alert watches an
  * extended session (the chart with EXT on), else `core`. */
 export function alertHistorySessions(alert: Pick<PriceAlertInput, "interval" | "sessions">): Sessions {
-  const window = INDICATOR_ALERT_WINDOWS[alert.interval].split("@")[0];
+  const window = alertWindow(alert.interval).split("@")[0];
   return EXT_WINDOWS.has(window) && alert.sessions.some((s) => s !== "core") ? "all" : "core";
 }
 
@@ -76,7 +94,7 @@ export function withLiveTick(
   allHours: boolean
 ): IndicatorBar[] {
   const last = bars.at(-1);
-  if (!last || !quote || !LIVE_TICK_INTERVALS.has(interval)) return [...bars];
+  if (!last || !quote || !ticksLive(interval)) return [...bars];
   if (!Number.isFinite(quote.price) || quote.price <= 0) return [...bars];
   if (marketSession(new Date(now)).equity !== "core" || marketSession(new Date(last.time * 1000)).equity !== "core") return [...bars];
   if (barKeyOfBar(interval, last.time, allHours) !== barKey(interval, quote.time ?? now, allHours)) return [...bars];
@@ -202,7 +220,7 @@ export function indicatorAlertCalculator(deps: IndicatorAlertDeps) {
       return { line, entry, params: resolveParams(entry.definition, line.params) };
     });
     const warmup = Math.max(0, ...lines.map((l) => lookbackOf(l.entry.definition, l.params)));
-    const window = INDICATOR_ALERT_WINDOWS[alert.interval];
+    const window = alertWindow(alert.interval);
     const sessions = alertHistorySessions(alert);
     // The interval too: the live tick it is moved by goes by it.
     const barsKey = `${alert.symbol}|${alert.interval}|${window}|${sessions}|${warmup}`;

@@ -29,7 +29,8 @@ import { isDrawingId } from "../drawings.js";
 import { checkConditionList, conditionMet, seriesConditionAt, type Condition, type ConditionCheck } from "./conditions.js";
 import type { IndicatorAlertNames, IndicatorAlertSeries } from "./indicatorAlerts.js";
 import { webhookOf, webhookProblem, type AlertWebhook } from "./webhook.js";
-import { etClock, marketSession, tradingDayOf, tradingDaySessions, etMinutesSinceMidnight } from "@crimsoncowlabs/el-dorado-market-calendar";
+import { etClock, marketSession, tradingDayOf } from "@crimsoncowlabs/el-dorado-market-calendar";
+import { BAR_INTERVAL_RULE, BUILT_IN_BAR_INTERVALS, dayBarStart, intradayBarStart, isBarInterval, isIntradayInterval, parseBarInterval, type BarIntervalSpec } from "../barIntervals.js";
 
 /** What the price is compared with the alert's level by. */
 export const ALERT_CONDITIONS = ["crossing", "crossing-up", "crossing-down", "greater-than", "less-than"] as const;
@@ -40,9 +41,11 @@ export type AlertCondition = (typeof ALERT_CONDITIONS)[number];
 export const ALERT_FIRINGS = ["once", "once-per-bar"] as const;
 export type AlertFiring = (typeof ALERT_FIRINGS)[number];
 
-/** The chart's Bar Intervals, as its top bar names them (web/lib/chartState.ts). */
-export const ALERT_BAR_INTERVALS = ["1m", "5m", "15m", "30m", "1h", "4h", "1D", "1W", "1M"] as const;
-export type AlertBarInterval = (typeof ALERT_BAR_INTERVALS)[number];
+/** The chart's built-in Bar Intervals, as its top bar names them (web/lib/chartState.ts). An alert
+ * may be on a custom one too (#207), any the chart can show (barIntervals.ts). */
+export const ALERT_BAR_INTERVALS = BUILT_IN_BAR_INTERVALS;
+/** A Bar Interval as the chart writes it: a built-in one or a custom one (`3m`, `2h`, `2D`, `3W`). */
+export type AlertBarInterval = string;
 
 /** The equity Market Sessions a stock alert may watch (ADR-0012): every one but `closed`. */
 export const ALERT_SESSIONS = ["overnight", "early", "core", "late"] as const;
@@ -253,7 +256,7 @@ export function alertInputProblem(value: unknown): string | null {
     if (problem) return conditionProblemOf(problem, i, conditions.length);
   }
   if (!oneOf(ALERT_FIRINGS, firing)) return `A Price Alert fires ${ALERT_FIRINGS.join(" or ")}.`;
-  if (!oneOf(ALERT_BAR_INTERVALS, interval)) return `A Price Alert's Bar Interval is one of ${ALERT_BAR_INTERVALS.join(", ")}.`;
+  if (!isBarInterval(interval)) return `A Price Alert's Bar Interval is one the chart shows. ${BAR_INTERVAL_RULE}`;
   if (!Array.isArray(sessions) || !sessions.every((s) => oneOf(ALERT_SESSIONS, s))) {
     return `A Price Alert's Market Sessions are among ${ALERT_SESSIONS.join(", ")}.`;
   }
@@ -408,39 +411,28 @@ export function sourceLabel(source: string): string {
   return BUILT_IN_SOURCE_NAMES[source] ?? source;
 }
 
-/** Where the bar of a session-aware interval starts: whole steps of `minutes` from the open of
- * the Market Session the time is in, as the chart's 4h bars do (priceHistory.ts), so no bar
- * spans two sessions. A time in no session falls on the clock's grid. */
-function sessionStepStart(seconds: number, minutes: number): number {
-  const at = new Date(seconds * 1000);
-  const { equity } = marketSession(at);
-  const day = tradingDayOf(at);
-  const session = day === null ? undefined : tradingDaySessions(day)?.find((s) => s.equity === equity);
-  const step = minutes * 60;
-  if (!session) return Math.floor(seconds / step) * step;
-  const sinceOpen = (etMinutesSinceMidnight(at) - session.open + 1440) % 1440;
-  return Math.floor(seconds / 60) * 60 - (sinceOpen % minutes) * 60;
+/** An alert's Bar Interval, read (checked when the alert was made). */
+function specOf(interval: AlertBarInterval): BarIntervalSpec {
+  const spec = parseBarInterval(interval);
+  if (!spec) throw new Error(`not a Bar Interval: ${interval}`);
+  return spec;
 }
-
-const MINUTE_STEPS: Partial<Record<AlertBarInterval, number>> = { "1m": 1, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "4h": 240 };
 
 /**
  * Which bar of `interval` the instant `at` (epoch ms) falls in, as a key: two instants share a bar
- * exactly when their keys are equal. Up to 30m, bars start on the clock's grid; 1h and 4h bars
- * start from a stock's Market Session open, and on the clock's grid for crypto (`allHours`). A
- * stock's 1D bar is its trading day (an overnight session's evening is the next day's), crypto's
- * the UTC day; 1W starts on the Monday of that day's week and 1M on the 1st of its month.
+ * exactly when their keys are equal. Bars are the chart's (barIntervals.ts): minutes and hours from
+ * a stock's Market Session open (up to 30m that is the clock's grid), and for crypto (`allHours`)
+ * from UTC midnight. A stock's 1D bar is its trading day (an overnight session's evening is the
+ * next day's), crypto's the UTC day; nD bars are n of those counted from the year's first, nW n
+ * ISO weeks from the ISO year's first (1W the Monday of that day's week), and 1M the 1st of its
+ * month.
  */
 export function barKey(interval: AlertBarInterval, at: number, allHours: boolean): string {
+  const spec = specOf(interval);
   const seconds = Math.floor(at / 1000);
-  const steps = MINUTE_STEPS[interval];
-  if (steps !== undefined) {
-    const step = steps * 60;
-    const start = steps >= 60 && !allHours ? sessionStepStart(seconds, steps) : Math.floor(seconds / step) * step;
-    return `${interval}:${start}`;
-  }
+  if (isIntradayInterval(spec)) return `${interval}:${intradayBarStart(seconds, spec.seconds / 60, allHours ? "utc" : "market")}`;
   const day = (!allHours && tradingDayOf(new Date(at))) || new Date(at).toISOString().slice(0, 10);
-  return dayBarKey(interval, day);
+  return dayBarKey(spec, day, allHours);
 }
 
 /** Where the bar of `interval` that `at` (epoch ms) falls in starts, epoch ms, timed as the
@@ -448,18 +440,14 @@ export function barKey(interval: AlertBarInterval, at: number, allHours: boolean
  * of its first day (barKey). */
 export function barStartAt(interval: AlertBarInterval, at: number, allHours: boolean): number {
   const key = barKey(interval, at, allHours).slice(interval.length + 1);
-  if (MINUTE_STEPS[interval] !== undefined) return Number(key) * 1000;
+  if (isIntradayInterval(specOf(interval))) return Number(key) * 1000;
   return Date.parse(`${interval === "1M" ? `${key}-01` : key}T00:00:00Z`);
 }
 
-/** The key of a day's bar at 1D, 1W or 1M, the day an ISO date ("2026-12-29"). */
-function dayBarKey(interval: AlertBarInterval, day: string): string {
-  if (interval === "1D") return `1D:${day}`;
-  if (interval === "1M") return `1M:${day.slice(0, 7)}`;
-  const date = new Date(`${day}T00:00:00Z`);
-  const sinceMonday = (date.getUTCDay() + 6) % 7;
-  date.setUTCDate(date.getUTCDate() - sinceMonday);
-  return `1W:${date.toISOString().slice(0, 10)}`;
+/** The key of a day's bar at a daily, weekly or monthly interval, the day an ISO date ("2026-12-29"). */
+function dayBarKey(spec: BarIntervalSpec, day: string, allHours: boolean): string {
+  if (spec.unit === "M") return `1M:${day.slice(0, 7)}`;
+  return `${spec.name}:${dayBarStart(spec, day, allHours)}`;
 }
 
 /**
@@ -468,8 +456,9 @@ function dayBarKey(interval: AlertBarInterval, day: string): string {
  * (priceHistory.ts keys them so), whose day is its trading day.
  */
 export function barKeyOfBar(interval: AlertBarInterval, time: number, allHours: boolean): string {
-  if (MINUTE_STEPS[interval] !== undefined) return barKey(interval, time * 1000, allHours);
-  return dayBarKey(interval, new Date(time * 1000).toISOString().slice(0, 10));
+  const spec = specOf(interval);
+  if (isIntradayInterval(spec)) return barKey(interval, time * 1000, allHours);
+  return dayBarKey(spec, new Date(time * 1000).toISOString().slice(0, 10), allHours);
 }
 
 /** Whether a stock alert watches the Market Session at `at` (epoch ms). */
@@ -671,7 +660,7 @@ function conditionWords(condition: Condition, detail: ConditionDetail): string {
 /** A bar's start as a message names it: its day, and at an intraday interval its time in New York. */
 function barTimeLabel(time: number, interval: AlertBarInterval): string {
   const at = new Date(time * 1000);
-  if (MINUTE_STEPS[interval] === undefined) return at.toISOString().slice(0, 10);
+  if (!isIntradayInterval(specOf(interval))) return at.toISOString().slice(0, 10);
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/New_York",
     year: "numeric",

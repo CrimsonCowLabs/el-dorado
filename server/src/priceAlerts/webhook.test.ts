@@ -48,6 +48,8 @@ describe("the placeholders", () => {
   it("writes a Bar Interval as TradingView does", () => {
     const at = (interval: string) => fillPlaceholders("{{interval}}", { ...payload, interval });
     expect(["1m", "5m", "15m", "30m", "1h", "4h", "1D", "1W", "1M"].map(at)).toEqual(["1", "5", "15", "30", "60", "240", "1D", "1W", "1M"]);
+    // Custom ones (#207) too.
+    expect(["3m", "2h", "2D", "3W"].map(at)).toEqual(["3", "120", "2D", "3W"]);
   });
 
   it("sends El Dorado's own JSON when the body is empty, and JSON as JSON, anything else as text", () => {

@@ -200,6 +200,22 @@ describe("barKey", () => {
   });
 });
 
+describe("barKey at a custom Bar Interval (#207)", () => {
+  it("counts a stock's 2h bars from the session's open, as the chart's are", () => {
+    // 09:30 ET is 14:30 UTC: 2h bars from 09:30, 11:30, 13:30 and 15:30 ET.
+    expect(barKey("2h", at("2026-12-29T16:20:00Z"), false)).toBe("2h:" + at("2026-12-29T14:30:00Z") / 1000);
+    expect(barKey("2h", at("2026-12-29T16:40:00Z"), false)).toBe("2h:" + at("2026-12-29T16:30:00Z") / 1000);
+    expect(barKey("2h", at("2026-12-29T16:40:00Z"), true)).toBe("2h:" + at("2026-12-29T16:00:00Z") / 1000);
+  });
+
+  it("puts a stock's 2D bar on pairs of the year's trading days, and 2W on ISO weeks", () => {
+    expect(barKey("2D", at("2026-01-05T15:00:00Z"), false)).toBe("2D:2026-01-02");
+    expect(barKeyOfBar("2D", at("2026-01-02T00:00:00Z") / 1000, false)).toBe("2D:2026-01-02");
+    expect(barKey("2W", at("2026-01-08T15:00:00Z"), false)).toBe("2W:2025-12-29");
+    expect(new Date(barStartAt("2W", at("2026-01-08T15:00:00Z"), false)).toISOString()).toBe("2025-12-29T00:00:00.000Z");
+  });
+});
+
 describe("barStartAt", () => {
   it("is where the bar a time falls in starts, as the chart times its bars", () => {
     const at = Date.parse("2026-12-30T15:07:30Z"); // a Wednesday, 10:07 ET
@@ -234,7 +250,9 @@ describe("alertInputProblem", () => {
     expect(alertInputProblem({ ...alert, condition: "touching" })).toMatch(/condition/);
     expect(alertInputProblem({ ...alert, sessions: [] })).toMatch(/at least one/);
     expect(alertInputProblem({ ...alert, sessions: ["closed"] })).toMatch(/Sessions/);
-    expect(alertInputProblem({ ...alert, interval: "2h" })).toMatch(/Bar Interval/);
+    expect(alertInputProblem({ ...alert, interval: "13h" })).toMatch(/Bar Interval/);
+    expect(alertInputProblem({ ...alert, interval: "2h" })).toBeNull();
+    expect(alertInputProblem({ ...alert, interval: "120m" })).toMatch(/Bar Interval/);
     expect(alertInputProblem({ ...alert, note: "x".repeat(201) })).toMatch(/note/);
   });
 });
