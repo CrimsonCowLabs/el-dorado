@@ -36,6 +36,10 @@
 // answered with `indicator`: its lines' names (`of` null for the price, `against` null for the
 // level) and, while it waits on a switched-off Plugin, why (`paused`), else null.
 //
+// An alert holds a condition list (#199), one for now; the API takes and answers that one
+// condition's fields (`condition`, `price`, `target`) on the alert itself, as it always has
+// (PriceAlertBody), translated here and nowhere else.
+//
 // An alert that isn't the shape (priceAlerts/alerts.ts) answers 400, and one more than
 // ALERTS_PER_USER 409; neither changes what is stored. A channel's test sends one message with
 // the values in the body, as Test connection does: a string is an unsaved value, null none, and a
@@ -46,7 +50,17 @@ import { Router, type Express } from "express";
 import { currentUser, requireApiKey } from "../auth.js";
 import { resolveSetting, type SettingName } from "../config.js";
 import type { Drawing } from "../drawings.js";
-import { ALERT_BAR_INTERVALS, alertInputProblem, barStartAt, isAlertSymbol, isIndicatorTarget, type PriceAlertInput } from "../priceAlerts/alerts.js";
+import {
+  ALERT_BAR_INTERVALS,
+  alertInputOfBody,
+  alertInputProblem,
+  barStartAt,
+  alertBodyOf,
+  isAlertSymbol,
+  isIndicatorTarget,
+  type PriceAlertBody,
+  type PriceAlertInput,
+} from "../priceAlerts/alerts.js";
 import { indicatorAlertNames, indicatorAlertPause, resolveIndicatorTarget } from "../priceAlerts/indicatorAlerts.js";
 import type { IndicatorRegistry } from "../indicators/registry.js";
 import { alertLineOf, lineAlertPrice, lineLevelAt } from "../priceAlerts/lines.js";
@@ -153,7 +167,8 @@ async function testWebhook(body: unknown, deps: Pick<WebhookDeps, "fetch" | "loo
 
 function priceAlertsRouter({ store, allHours, drawing: drawingOf, indicators, fetch: fetchFn = fetch, webhook: webhookDeps = {}, now = Date.now }: PriceAlertRoutesDeps) {
   const router = Router();
-  const view = (userId: number) => (alert: PriceAlert) => {
+  const view = (userId: number) => (kept: PriceAlert) => {
+    const alert = alertBodyOf(kept);
     const shown = { ...alert, allHours: allHours(alert.symbol) };
     if (!alert.target) return shown;
     if (isIndicatorTarget(alert.target)) {
@@ -166,10 +181,15 @@ function priceAlertsRouter({ store, allHours, drawing: drawingOf, indicators, fe
     return { ...shown, line };
   };
   const inputOf = (body: unknown, userId: number): { input: PriceAlertInput } | { error: string } => {
+    const parsed = checkedBodyOf(body, userId);
+    return "error" in parsed ? parsed : { input: alertInputOfBody(parsed.input) };
+  };
+  /** The body's alert, checked, its Drawing's level or Indicator's lines resolved, in the API's shape. */
+  const checkedBodyOf = (body: unknown, userId: number): { input: PriceAlertBody } | { error: string } => {
     const alert: unknown = (body as { alert?: unknown } | undefined)?.alert;
     const problem = alertInputProblem(alert);
     if (problem) return { error: problem };
-    const input = alert as PriceAlertInput;
+    const input = alert as PriceAlertBody;
     if (!input.target) return { input };
     if (isIndicatorTarget(input.target)) {
       const resolved = resolveIndicatorTarget(indicators, input.target);

@@ -1,22 +1,35 @@
 import { describe, expect, it } from "vitest";
 import {
   barStartAt,
-  alertInputOf,
+  alertInputOf as alertInputOfList,
+  alertInputOfBody,
   alertInputProblem,
-  alertMessage,
+  alertMessage as alertMessageOfList,
   alertShownStatus,
   isAlertExpired,
   barKey,
   barKeyOfBar,
-  checkAlert,
+  alertBodyOf,
+  checkAlert as checkConditionList,
   isDelayed,
   NO_ALERT_STATE,
   quoteTimeMs,
   REAL_TIME_WITHIN_MS,
   sourceLabel,
+  type AlertFire,
+  type AlertLine,
+  type AlertQuote,
   type AlertState,
-  type PriceAlertInput,
+  type PriceAlertBody,
 } from "./alerts.js";
+
+// These tests write an alert as the API takes it, its one condition on the alert itself, and
+// check it as it is kept, a condition list of that one (#199).
+type PriceAlertInput = PriceAlertBody;
+const checkAlert = (a: PriceAlertBody, q: AlertQuote | null, state: AlertState, now: number, allHours: boolean, line?: AlertLine) =>
+  checkConditionList(alertInputOfBody(a), q, state, now, allHours, [{ kind: "price", line }]);
+const alertMessage = (a: PriceAlertBody, fire: AlertFire) => alertMessageOfList(alertInputOfBody(a), fire);
+const alertInputOf = (a: PriceAlertBody) => alertBodyOf(alertInputOfList(alertInputOfBody(a)));
 
 // The checker (#165): an alert, a quote, the time and what the last check saw in, fire or not out.
 // December is EST, UTC-5: core 09:30-16:00 ET is 14:30-21:00 UTC.
@@ -78,10 +91,10 @@ describe("checkAlert's conditions", () => {
 
 describe("checkAlert's firing", () => {
   it("reports the fire with the price, source and whether it was real-time", () => {
-    const check = checkAlert(alert, quote(201, CORE - 1000, "plugin:tastytrade"), { lastPrice: 199, lastFiredBar: null }, CORE, false);
+    const check = checkAlert(alert, quote(201, CORE - 1000, "plugin:tastytrade"), { lastFiredBar: null, conditions: [{ lastPrice: 199 }] }, CORE, false);
     expect(check).toEqual({
       kind: "fire",
-      state: { lastPrice: 201, lastFiredBar: null },
+      state: { lastFiredBar: null, conditions: [{ lastPrice: 201 }] },
       fire: { price: 201, source: "plugin:tastytrade", delayed: false, at: CORE },
     });
   });
@@ -133,7 +146,7 @@ describe("checkAlert's Market Sessions", () => {
     const open = checkAlert(alert, quote(201), state, CORE, false);
     expect(open.kind).toBe("watch");
     if (open.kind === "watch") state = open.state;
-    expect(state.lastPrice).toBe(201);
+    expect(state.conditions[0].lastPrice).toBe(201);
   });
 
   it("watches crypto at all hours", () => {
@@ -364,5 +377,58 @@ describe("an alert's expiry (#198)", () => {
     }
     expect(alertInputOf(expiring).expiresOn).toBe("2027-01-15");
     expect("expiresOn" in alertInputOf(alert)).toBe(false);
+  });
+});
+
+describe("an alert's condition list (#199)", () => {
+  // Kept as a list, though the API still takes one condition: above 200 AND crossing up 210.
+  const both = {
+    ...alertInputOfBody({ ...alert, condition: "greater-than" }),
+    conditions: [
+      { condition: "greater-than" as const, price: 200 },
+      { condition: "crossing-up" as const, price: 210 },
+    ],
+  };
+
+  it("fires only when every condition holds", () => {
+    const first = checkConditionList(both, quote(205), NO_ALERT_STATE, CORE, false);
+    expect(first.kind).toBe("watch");
+    if (first.kind === "skip") return;
+    // 205 then 211: above 200, and crossing up 210, on the same check.
+    expect(checkConditionList(both, quote(211), first.state, CORE + 60_000, false).kind).toBe("fire");
+    // 211 then 212: still above 200, but nothing crosses 210.
+    expect(checkConditionList(both, quote(212), { lastFiredBar: null, conditions: [{ lastPrice: 211 }, { lastPrice: 211 }] }, CORE, false).kind).toBe("watch");
+    // 190 then 211 crosses up through 210, but the first condition is read as less-than 200 here.
+    const below = { ...both, conditions: [{ condition: "less-than" as const, price: 200 }, both.conditions[1]] };
+    expect(checkConditionList(below, quote(211), { lastFiredBar: null, conditions: [{ lastPrice: 190 }, { lastPrice: 190 }] }, CORE, false).kind).toBe("watch");
+  });
+
+  it("keeps each condition's own crossing memory", () => {
+    const check = checkConditionList(both, quote(205), { lastFiredBar: null, conditions: [{ lastPrice: 150 }, { lastPrice: 190 }] }, CORE, false);
+    expect(check).toEqual({ kind: "watch", state: { lastFiredBar: null, conditions: [{ lastPrice: 205 }, { lastPrice: 205 }] } });
+    const onLine = {
+      ...both,
+      conditions: [{ condition: "greater-than" as const, price: 200 }, { condition: "crossing-up" as const, price: 0, target: { kind: "drawing" as const, drawingId: "d-1" } }],
+    };
+    const line = { levelAt: () => 210, key: "hline:a", name: "horizontal line" };
+    const read = checkConditionList(onLine, quote(205), NO_ALERT_STATE, CORE, false, [{ kind: "price" }, { kind: "price", line }]);
+    expect(read).toEqual({ kind: "watch", state: { lastFiredBar: null, conditions: [{ lastPrice: 205 }, { lastPrice: 205, lastLevel: 210, lineKey: "hline:a" }] } });
+  });
+
+  it("is skipped, remembering nothing, when one condition can't be read", () => {
+    const onRay = { ...both, conditions: [both.conditions[0], { condition: "crossing-up" as const, price: 0, target: { kind: "drawing" as const, drawingId: "d-1" } }] };
+    const ray = { levelAt: () => null, key: "ray:a", name: "ray" };
+    expect(checkConditionList(onRay, quote(250), NO_ALERT_STATE, CORE, false, [{ kind: "price" }, { kind: "price", line: ray }])).toEqual({ kind: "skip" });
+    // A condition with a target and nothing read for it is never checked on the price instead.
+    expect(checkConditionList(onRay, quote(250), NO_ALERT_STATE, CORE, false, [{ kind: "price" }])).toEqual({ kind: "skip" });
+  });
+
+  it("is moved to and from the API's one condition at the route", () => {
+    const onLine = { ...alert, condition: "crossing-up" as const, price: 105, target: { kind: "drawing" as const, drawingId: "d-1" } };
+    const kept = alertInputOfBody(onLine);
+    expect(kept.conditions).toEqual([{ condition: "crossing-up", price: 105, target: { kind: "drawing", drawingId: "d-1" } }]);
+    expect("condition" in kept || "price" in kept || "target" in kept).toBe(false);
+    expect(alertBodyOf(kept)).toEqual(onLine);
+    expect("target" in alertBodyOf(alertInputOfBody(alert))).toBe(false);
   });
 });

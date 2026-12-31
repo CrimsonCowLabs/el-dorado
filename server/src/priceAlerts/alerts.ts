@@ -11,7 +11,14 @@
 // modes and delivery: only what the price is compared with changes. An alert's `target` says
 // what that is: none for the alert's own price level, or a Drawing, whose level at each check
 // is the line's where it is then (lines.ts).
+//
+// What an alert watches is a condition list (#199, conditions.ts), all of which must hold: each
+// condition is a comparison, its level and its target, with its own crossing memory. An alert
+// holds a list of one for now, and the API still takes and answers that one condition's fields
+// on the alert itself (PriceAlertBody), translated at the route (alertInputOfBody, alertBodyOf).
 import { isDrawingId } from "../drawings.js";
+import { checkConditionList, conditionMet, conditionOfFields, seriesConditionAt, type Condition, type ConditionCheck } from "./conditions.js";
+import type { IndicatorAlertNames, IndicatorAlertSeries } from "./indicatorAlerts.js";
 import { webhookOf, webhookProblem, type AlertWebhook } from "./webhook.js";
 import { etClock, marketSession, tradingDayOf, tradingDaySessions, etMinutesSinceMidnight } from "@crimsoncowlabs/el-dorado-market-calendar";
 
@@ -70,12 +77,10 @@ export const isIndicatorTarget = (target: AlertTarget | undefined): target is In
 /** What the User sets on an alert. */
 export interface PriceAlertInput {
   symbol: string;
-  condition: AlertCondition;
-  /** The price level the condition compares with. On a Drawing, the line's level when the alert
-   * was last saved, which the server sets; the checks read the line itself. */
-  price: number;
-  /** What the price is compared with, when not `price`: a line Drawing (#166). */
-  target?: AlertTarget;
+  /** What it watches (#199): conditions that must all hold. One for now. On a Drawing, a
+   * condition's `price` is the line's level when the alert was last saved, which the server sets;
+   * the checks read the line itself. */
+  conditions: Condition[];
   firing: AlertFiring;
   /** The Bar Interval a once-per-bar alert counts its bars in. */
   interval: AlertBarInterval;
@@ -93,19 +98,30 @@ export interface PriceAlertInput {
   expiresOn?: string;
 }
 
-/** What the checker remembers between checks. */
-export interface AlertState {
+/** An alert as the API takes it and answers it (#199): its one condition's fields on the alert
+ * itself, as before alerts held a condition list. */
+export type PriceAlertBody = Omit<PriceAlertInput, "conditions"> & Condition;
+
+/** What the checker remembers of one condition between checks: its crossing memory. */
+export interface ConditionState {
   /** The price the last check saw, which a crossing is measured from. */
   lastPrice: number | null;
-  /** The bar a once-per-bar alert last fired in (barKey), so it fires again only in another. */
-  lastFiredBar: string | null;
   /** On a line: its level at the last check, which a crossing is measured from, and where the
    * line was then (lines.ts's lineKey), so a move starts the watch afresh. */
   lastLevel?: number | null;
   lineKey?: string | null;
 }
 
-export const NO_ALERT_STATE: AlertState = { lastPrice: null, lastFiredBar: null };
+/** What the checker remembers of an alert between checks. */
+export interface AlertState {
+  /** The bar a once-per-bar alert last fired in (barKey), so it fires again only in another. */
+  lastFiredBar: string | null;
+  /** Each condition's own memory, in the list's order; none yet for a condition never checked. */
+  conditions: ConditionState[];
+}
+
+export const NO_CONDITION_STATE: ConditionState = { lastPrice: null };
+export const NO_ALERT_STATE: AlertState = { lastFiredBar: null, conditions: [] };
 
 /** One quote the checker reads: its price, its Market Data Source and when the price was made. */
 export interface AlertQuote {
@@ -158,7 +174,7 @@ const SYMBOL_RE = /^(?=.*[A-Z0-9])[A-Z0-9.\-^=&]{1,20}$/;
 /** Whether a value is a symbol an alert can watch. */
 export const isAlertSymbol = (v: unknown): v is string => typeof v === "string" && SYMBOL_RE.test(v);
 
-/** Why a value isn't an alert's input, or null when it is one. */
+/** Why a value isn't an alert's input as the API takes it (PriceAlertBody), or null when it is one. */
 export function alertInputProblem(value: unknown): string | null {
   if (!isObject(value)) return "A Price Alert is an object.";
   const { symbol, condition, price, firing, interval, sessions, note, status, target, webhook, expiresOn } = value;
@@ -256,19 +272,10 @@ const sortedLineRef = (line: IndicatorLineRef): IndicatorLineRef => ({
   output: line.output,
 });
 
-/** Only an alert's own fields, in session order with no repeats, so nothing else sent along is kept. */
-export function alertInputOf(value: PriceAlertInput): PriceAlertInput {
-  const { symbol, condition, price, firing, interval, sessions, note, status, target, webhook, expiresOn } = value;
-  const kept: PriceAlertInput = {
-    symbol,
-    condition,
-    price,
-    firing,
-    interval,
-    sessions: ALERT_SESSIONS.filter((s) => sessions.includes(s)),
-    note: note.trim(),
-    status,
-  };
+/** Only a condition's own fields, each Indicator line's parameters in key order. */
+export function conditionOf(value: Condition): Condition {
+  const { condition, price, target } = value;
+  const kept: Condition = { condition, price };
   if (target?.kind === "drawing") kept.target = { kind: "drawing", drawingId: target.drawingId };
   if (target?.kind === "indicator") {
     kept.target = {
@@ -277,9 +284,37 @@ export function alertInputOf(value: PriceAlertInput): PriceAlertInput {
       against: target.against === "level" ? "level" : sortedLineRef(target.against),
     };
   }
+  return kept;
+}
+
+/** Only an alert's own fields, in session order with no repeats, so nothing else sent along is kept. */
+export function alertInputOf(value: PriceAlertInput): PriceAlertInput {
+  const { symbol, conditions, firing, interval, sessions, note, status, webhook, expiresOn } = value;
+  const kept: PriceAlertInput = {
+    symbol,
+    conditions: conditions.map(conditionOf),
+    firing,
+    interval,
+    sessions: ALERT_SESSIONS.filter((s) => sessions.includes(s)),
+    note: note.trim(),
+    status,
+  };
   if (webhook) kept.webhook = webhookOf(webhook);
   if (expiresOn) kept.expiresOn = expiresOn;
   return kept;
+}
+
+/** An alert as the API takes it (its one condition on the alert itself) as the alert holds it: a
+ * list of that one condition (#199). */
+export function alertInputOfBody(body: PriceAlertBody): PriceAlertInput {
+  const { condition, price, target, ...alert } = body;
+  return { ...alert, conditions: [conditionOfFields({ condition, price, target })] };
+}
+
+/** An alert as the API answers it: its first (for now, only) condition's fields on the alert itself. */
+export function alertBodyOf<A extends Omit<PriceAlertInput, "status">>(alert: A): Omit<A, "conditions"> & Condition {
+  const { conditions, ...rest } = alert;
+  return { ...rest, ...conditions[0] };
 }
 
 // ---- the checker ----
@@ -402,66 +437,109 @@ export function quoteWatched(sessions: readonly AlertSession[], quote: AlertQuot
   return watchesSessionAt(sessions, now) && (quote.time === null || watchesSessionAt(sessions, quote.time));
 }
 
-/** Whether the price `previous` then `current` meets the condition against `level`. A crossing
- * needs a price from the last check: the first check only remembers it. A line's level moves, so
- * the last price is measured against the level it had then (`previousLevel`, the same by default). */
-export function conditionMet(
-  condition: AlertCondition,
-  level: number,
-  previous: number | null,
-  current: number,
-  previousLevel: number = level
-): boolean {
-  const wasBelow = previous !== null && previous < previousLevel;
-  const wasAbove = previous !== null && previous > previousLevel;
-  switch (condition) {
-    case "greater-than":
-      return current > level;
-    case "less-than":
-      return current < level;
-    case "crossing-up":
-      return wasBelow && current >= level;
-    case "crossing-down":
-      return wasAbove && current <= level;
-    case "crossing":
-      return (wasBelow && current >= level) || (wasAbove && current <= level);
-  }
+/** What one condition is read against at a check (the job reads it): the price, or the price
+ * against a line Drawing as the line is then (#166); or an Indicator's bars and values (#171). */
+export type ConditionReading =
+  | { kind: "price"; line?: AlertLine }
+  | { kind: "indicator"; series: IndicatorAlertSeries; names: IndicatorAlertNames };
+
+/** What a condition's check says about itself when it holds: on a line, its level and name; on an
+ * Indicator, the bar and the crossing line's value too (AlertFire's fields). */
+export type ConditionDetail = Omit<AlertFire, "price" | "source" | "delayed" | "at">;
+
+/**
+ * Checks one condition on the price against one quote (the alert's sessions already checked),
+ * given what its last check saw. One on a line (#166) is checked against the line's level at the
+ * time the price was made (or `now`), and skipped where the line has none. When the line has
+ * moved since the last check, the watch starts afresh: a crossing is never measured across a move.
+ */
+export function checkPriceCondition(
+  condition: Condition,
+  quote: AlertQuote,
+  state: ConditionState,
+  now: number,
+  line?: AlertLine
+): ConditionCheck<ConditionState, ConditionDetail> {
+  const level = line ? line.levelAt(quote.time ?? now) : condition.price;
+  if (level === null || !Number.isFinite(level)) return { kind: "skip" };
+  const moved = line !== undefined && state.lineKey !== line.key;
+  const previous = moved ? null : state.lastPrice;
+  const met = conditionMet(condition.condition, level, previous, quote.price, !moved && typeof state.lastLevel === "number" ? state.lastLevel : level);
+  const onLine = line ? { lastLevel: level, lineKey: line.key } : {};
+  return { kind: "checked", met, state: { lastPrice: quote.price, ...onLine }, detail: line ? { level, line: line.name } : {} };
 }
 
 /**
- * Checks one alert against one quote at `now` (epoch ms), given what the last check saw. A stock
+ * Checks one condition on an Indicator (#171) against its bars (indicatorAlerts.ts's
+ * indicatorAlertCalculator), the alert's sessions already checked, at the bar the time is in now
+ * (`bar`, barKey's). Skipped when the last bar isn't that bar (the bars have not caught up, or the
+ * market hasn't traded in it), or either side has no value there. Otherwise the condition is met
+ * on the last bar's values, a crossing against the bar's before, so the last check's price plays
+ * no part in it.
+ */
+export function checkIndicatorCondition(
+  condition: Condition,
+  series: IndicatorAlertSeries,
+  quote: AlertQuote,
+  bar: string,
+  interval: AlertBarInterval,
+  allHours: boolean,
+  names: IndicatorAlertNames
+): ConditionCheck<ConditionState, ConditionDetail> {
+  const last = series.bars.length - 1;
+  if (last < 0) return { kind: "skip" };
+  if (barKeyOfBar(interval, series.bars[last].time, allHours) !== bar) return { kind: "skip" };
+  const at = seriesConditionAt(condition.condition, series.of, series.against, condition.price, last);
+  if (!at) return { kind: "skip" };
+  const detail: ConditionDetail = {
+    level: at.level,
+    value: at.value,
+    barTime: series.bars[last].time,
+    ...(names.line !== undefined && { line: names.line }),
+    ...(names.subject !== undefined && { subject: names.subject }),
+  };
+  return { kind: "checked", met: at.met, state: { lastPrice: quote.price }, detail };
+}
+
+/**
+ * Checks one alert's condition list against one quote at `now` (epoch ms), given what the last
+ * check saw and what each condition is read against (`readings`, in the list's order). A stock
  * alert (not `allHours`) is checked only in a Market Session it watches, on a price made in one:
- * the sessions at `now` and at the quote's time, when it says, must both be. A price outside them is
- * skipped and not remembered, so a crossing is measured from the last price the alert watched.
- * A once-per-bar alert fires at most once in each bar of its Bar Interval: the bar the price was
- * made in, or the one at `now` when the quote doesn't say when.
- *
- * An alert on a line (#166) is checked against the line's level at the time the price was made
- * (or `now`), and skipped where the line has none. When the line has moved since the last check,
- * the watch starts afresh: a crossing is never measured across a move.
+ * the sessions at `now` and at the quote's time, when it says, must both be. A price outside them
+ * is skipped and not remembered, so a crossing is measured from the last price the alert watched.
+ * So is any check where a condition can't be read (conditions.ts's checkConditionList). It fires
+ * when every condition holds. A once-per-bar alert fires at most once in each bar of its Bar
+ * Interval: the bar the price was made in, or the one at `now` when the quote doesn't say when.
  */
 export function checkAlert(
-  alert: Pick<PriceAlertInput, "condition" | "price" | "firing" | "interval" | "sessions">,
+  alert: Pick<PriceAlertInput, "conditions" | "firing" | "interval" | "sessions">,
   quote: AlertQuote | null,
   state: AlertState,
   now: number,
   allHours: boolean,
-  line?: AlertLine
+  readings: readonly ConditionReading[] = []
 ): AlertCheck {
   if (!quote || !Number.isFinite(quote.price)) return { kind: "skip" };
   if (!allHours && !quoteWatched(alert.sessions, quote, now)) return { kind: "skip" };
-  const level = line ? line.levelAt(quote.time ?? now) : alert.price;
-  if (level === null || !Number.isFinite(level)) return { kind: "skip" };
-  const moved = line !== undefined && state.lineKey !== line.key;
-  const previous = moved ? null : state.lastPrice;
-  const met = conditionMet(alert.condition, level, previous, quote.price, !moved && typeof state.lastLevel === "number" ? state.lastLevel : level);
-  const bar = alert.firing === "once-per-bar" ? barKey(alert.interval, quote.time ?? now, allHours) : null;
-  const onLine = line ? { lastLevel: level, lineKey: line.key } : {};
-  const watched: AlertState = { lastPrice: quote.price, lastFiredBar: state.lastFiredBar, ...onLine };
-  if (!met || (bar !== null && bar === state.lastFiredBar)) return { kind: "watch", state: watched };
-  const fire: AlertFire = { price: quote.price, source: quote.source, delayed: isDelayed(quote, now), at: now };
-  if (line) Object.assign(fire, { level, line: line.name });
-  return { kind: "fire", state: { lastPrice: quote.price, lastFiredBar: bar, ...onLine }, fire };
+  const bar = barKey(alert.interval, quote.time ?? now, allHours);
+  const checks = alert.conditions.map((condition, i): ConditionCheck<ConditionState, ConditionDetail> => {
+    // A condition on the alert's own price needs no reading; one with a target isn't checked without its own.
+    const reading = readings[i] ?? (condition.target === undefined ? { kind: "price" } : null);
+    if (!reading) return { kind: "skip" };
+    const was = state.conditions[i] ?? NO_CONDITION_STATE;
+    return reading.kind === "indicator"
+      ? checkIndicatorCondition(condition, reading.series, quote, bar, alert.interval, allHours, reading.names)
+      : checkPriceCondition(condition, quote, was, now, reading.line);
+  });
+  const list = checkConditionList(checks);
+  if (list.kind === "skip") return { kind: "skip" };
+  const firedBar = alert.firing === "once-per-bar" ? bar : null;
+  if (!list.met || (firedBar !== null && firedBar === state.lastFiredBar)) {
+    return { kind: "watch", state: { lastFiredBar: state.lastFiredBar, conditions: list.states } };
+  }
+  // One condition for now: what fired is what it says (#200 names every one).
+  const fire: AlertFire = { price: quote.price, source: quote.source, delayed: isDelayed(quote, now), at: now, ...list.details[0] };
+  return { kind: "fire", state: { lastFiredBar: firedBar, conditions: list.states }, fire };
 }
 
 // ---- the message ----
@@ -483,8 +561,10 @@ export function formatAlertPrice(price: number): string {
 /** What an alert says when it fires: the symbol, what happened (on a line, which line and its
  * level then), the price and the Market Data Source it came from, whether that price was
  * real-time or delayed, then the User's note. */
-export function alertMessage(alert: Pick<PriceAlertInput, "symbol" | "condition" | "price" | "note" | "interval">, fire: AlertFire): string {
-  const level = fire.level ?? alert.price;
+export function alertMessage(alert: Pick<PriceAlertInput, "symbol" | "conditions" | "note" | "interval">, fire: AlertFire): string {
+  // One condition for now (#199): the message is its (#200 names every one).
+  const { condition, price } = alert.conditions[0];
+  const level = fire.level ?? price;
   const against = fire.line ? `its ${fire.line} at ${formatAlertPrice(level)}` : formatAlertPrice(level);
   const from = `${formatAlertPrice(fire.price)} from ${sourceLabel(fire.source)}, ${fire.delayed ? "delayed" : "real-time"}`;
   const note = alert.note ? ` ${alert.note}` : "";
@@ -492,9 +572,9 @@ export function alertMessage(alert: Pick<PriceAlertInput, "symbol" | "condition"
   const bar = fire.barTime === undefined ? "" : ` on the ${alert.interval} bar of ${barTimeLabel(fire.barTime, alert.interval)}`;
   if (fire.subject !== undefined) {
     const value = fire.value === undefined ? (bar ? `${bar.trim()}, ` : "") : `${fire.subject} ${formatAlertPrice(fire.value)}${bar}, `;
-    return `${alert.symbol}'s ${fire.subject} ${CONDITION_WORDS[alert.condition]} ${against}: ${value}price ${from}.${note}`;
+    return `${alert.symbol}'s ${fire.subject} ${CONDITION_WORDS[condition]} ${against}: ${value}price ${from}.${note}`;
   }
-  return `${alert.symbol} ${CONDITION_WORDS[alert.condition]} ${against}${bar}: ${from}.${note}`;
+  return `${alert.symbol} ${CONDITION_WORDS[condition]} ${against}${bar}: ${from}.${note}`;
 }
 
 /** A bar's start as a message names it: its day, and at an intraday interval its time in New York. */

@@ -161,7 +161,7 @@ describe("the Price Alerts API", () => {
 
   it("never shows or changes another User's alerts or notices", async () => {
     const { id } = (await call("POST", "/api/alerts", ann, { alert })).body.alert;
-    store.recordFire(store.active()[0], { lastPrice: 201, lastFiredBar: null }, { price: 201, source: "nasdaq", delayed: false, at: Date.now() }, "fired");
+    store.recordFire(store.active()[0], { lastFiredBar: null, conditions: [{ lastPrice: 201 }] }, { price: 201, source: "nasdaq", delayed: false, at: Date.now() }, "fired");
     expect((await call("GET", "/api/alerts", bea)).body).toEqual({ alerts: [] });
     expect((await call("PUT", `/api/alerts/${id}`, bea, { alert })).status).toBe(404);
     expect((await call("DELETE", `/api/alerts/${id}`, bea)).status).toBe(404);
@@ -172,7 +172,7 @@ describe("the Price Alerts API", () => {
 
   it("lists the notices of the alerts that fired and marks them seen", async () => {
     await call("POST", "/api/alerts", ann, { alert });
-    store.recordFire(store.active()[0], { lastPrice: 201, lastFiredBar: null }, { price: 201, source: "nasdaq", delayed: true, at: Date.now() }, "AAPL crossed up through 200.00: 201.00 from Nasdaq, delayed.");
+    store.recordFire(store.active()[0], { lastFiredBar: null, conditions: [{ lastPrice: 201 }] }, { price: 201, source: "nasdaq", delayed: true, at: Date.now() }, "AAPL crossed up through 200.00: 201.00 from Nasdaq, delayed.");
     const listed = await call("GET", "/api/alerts/notices", ann);
     expect(listed.body).toEqual({
       unseen: 1,
@@ -349,7 +349,7 @@ describe("alerts on an Indicator (#171)", () => {
       target: { kind: "indicator", of: sma(20), against: sma(50) },
       indicator: { of: "SMA 20", against: "SMA 50", paused: null },
     });
-    expect(store.list(ANN)[0].target).toEqual({ kind: "indicator", of: sma(20), against: sma(50) });
+    expect(store.list(ANN)[0].conditions[0].target).toEqual({ kind: "indicator", of: sma(20), against: sma(50) });
   });
 
   it("makes one on the price crossing a line, and one on a line crossing a level", async () => {
@@ -402,16 +402,16 @@ describe("alerts on an Indicator (#171)", () => {
     const macd = (fast: number, slow: number) => ({ indicator: "macd", params: { fast, slow }, output: "macd" });
     expect(await refused({ kind: "indicator", of: macd(26, 26), against: "level" })).toBe("MACD: Fast length must be less than Slow length.");
     expect(await refused({ kind: "indicator", of: "price", against: "level" })).toMatch(/at least one of its lines/);
-    expect(store.get(ANN, id)!.target).toEqual({ kind: "indicator", of: "price", against: { indicator: "ema", params: { length: 20 }, output: "ema" } });
+    expect(store.get(ANN, id)!.conditions[0].target).toEqual({ kind: "indicator", of: "price", against: { indicator: "ema", params: { length: 20 }, output: "ema" } });
   });
 
   it("starts an alert's watch afresh when its lines are edited (#180)", async () => {
     const made = await call("POST", "/api/alerts", ann, { alert: { ...cross, firing: "once-per-bar" } });
     const [checked] = store.active();
-    store.recordWatch(checked, { lastPrice: 199, lastFiredBar: "2026-12-29" });
+    store.recordWatch(checked, { lastFiredBar: "2026-12-29", conditions: [{ lastPrice: 199 }] });
     await call("PUT", `/api/alerts/${made.body.alert.id}`, ann, { alert: { ...cross, firing: "once-per-bar", target: { kind: "indicator", of: sma(5), against: sma(20) } } });
     const [after] = store.active();
-    expect(after.state).toEqual({ lastPrice: null, lastFiredBar: null });
+    expect(after.state).toEqual({ lastFiredBar: null, conditions: [] });
     expect(after.revision).toBe(checked.revision + 1);
   });
 

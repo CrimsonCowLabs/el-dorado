@@ -21,6 +21,9 @@
 // tries (webhook.ts) run past the round, so a receiver that is down never holds up the checks or
 // the other channels, and how it went is recorded on the notice when they are done.
 //
+// An alert's conditions (#199, one for now) are each read as above, and it is checked only when
+// every one can be: one whose Drawing is gone or whose Indicator waits holds the whole alert.
+//
 // An alert past its expiry (#198) isn't checked: by the job's own clock, at the round's start and
 // again once the quotes are in, so a round that runs over midnight New York time never fires one.
 import { marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
@@ -33,13 +36,13 @@ import {
   isIndicatorTarget,
   quoteTimeMs,
   sourceLabel,
-  type AlertCheck,
   type AlertFire,
   type AlertLine,
   type AlertQuote,
+  type ConditionReading,
 } from "./alerts.js";
+import type { Condition } from "./conditions.js";
 import {
-  checkIndicatorAlert,
   indicatorAlertCalculator,
   indicatorAlertNames,
   indicatorAlertPause,
@@ -94,12 +97,11 @@ function alertQuoteOf(quote: JobQuote | undefined): AlertQuote | null {
   return { price: quote.price, source: quote.source, time: quoteTimeMs(quote.time) };
 }
 
-/** The line an alert is on, as this check reads it: undefined for an alert on its own price,
- * null when its Drawing is gone or isn't a line on the alert's symbol. */
-function lineOf(deps: PriceAlertJobDeps, checked: CheckedAlert): AlertLine | null | undefined {
-  const { target, symbol } = checked.alert;
+/** The line a condition is on, as this check reads it: undefined for one on the alert's own
+ * price, null when its Drawing is gone or isn't a line on the alert's symbol. */
+function lineOf(deps: PriceAlertJobDeps, checked: CheckedAlert, { target }: Condition): AlertLine | null | undefined {
   if (target?.kind !== "drawing") return undefined;
-  const drawing = alertLineOf(deps.drawing(checked.userId, target.drawingId), symbol);
+  const drawing = alertLineOf(deps.drawing(checked.userId, target.drawingId), checked.alert.symbol);
   if (!drawing) return null;
   return { levelAt: (at) => lineLevelAt(drawing, at), key: lineKey(drawing), name: lineName(drawing.tool) };
 }
@@ -160,6 +162,40 @@ function logOnce(deps: PriceAlertJobDeps, alertId: string, line: string): void {
   (deps.log ?? console.error)(line);
 }
 
+/** What each of an alert's conditions is read against at this check, or null when one can't be
+ * read now (its Drawing is gone, its Indicator waits or can't be calculated), so the alert isn't
+ * checked this round. */
+async function readingsOf(
+  deps: PriceAlertJobDeps,
+  checked: CheckedAlert,
+  seriesOf: ReturnType<typeof indicatorAlertCalculator>,
+  quote: AlertQuote | null,
+  checkedAt: number,
+  allHours: boolean
+): Promise<ConditionReading[] | null> {
+  const { alert } = checked;
+  const readings: ConditionReading[] = [];
+  for (const condition of alert.conditions) {
+    const { target } = condition;
+    if (isIndicatorTarget(target)) {
+      if (indicatorAlertPause(deps.indicators.registry, target) !== null) return null;
+      try {
+        const series = await seriesOf({ ...alert, target }, quote, checkedAt, allHours);
+        readings.push({ kind: "indicator", series, names: indicatorAlertNames(deps.indicators.registry, target) });
+      } catch (err) {
+        logOnce(deps, alert.id, `[alerts] Couldn't check User ${checked.userId}'s ${alert.symbol} alert on an Indicator: ${err instanceof Error ? err.message : String(err)}`);
+        return null;
+      }
+      continue;
+    }
+    const line = lineOf(deps, checked, condition);
+    if (line === null) return null;
+    readings.push({ kind: "price", line });
+  }
+  loggedFailures.delete(alert.id);
+  return readings;
+}
+
 /** Checks every active alert once. Resolves once every fire is recorded and sent. */
 export async function checkPriceAlerts(deps: PriceAlertJobDeps): Promise<AlertNotice[]> {
   const now = (deps.now ?? Date.now)();
@@ -175,24 +211,9 @@ export async function checkPriceAlerts(deps: PriceAlertJobDeps): Promise<AlertNo
     if (isAlertExpired(alert, checkedAt)) continue;
     const quote = alertQuoteOf(quotes.get(alert.symbol));
     const allHours = deps.allHours(alert.symbol);
-    let result: AlertCheck;
-    if (isIndicatorTarget(alert.target)) {
-      const { target } = alert;
-      if (indicatorAlertPause(deps.indicators.registry, target) !== null) continue;
-      try {
-        const series = await seriesOf({ ...alert, target }, quote, checkedAt, allHours);
-        const names = indicatorAlertNames(deps.indicators.registry, target);
-        result = checkIndicatorAlert(alert, series, quote, checked.state, checkedAt, allHours, names);
-        loggedFailures.delete(alert.id);
-      } catch (err) {
-        logOnce(deps, alert.id, `[alerts] Couldn't check User ${checked.userId}'s ${alert.symbol} alert on an Indicator: ${err instanceof Error ? err.message : String(err)}`);
-        continue;
-      }
-    } else {
-      const line = lineOf(deps, checked);
-      if (line === null) continue;
-      result = checkAlert(alert, quote, checked.state, checkedAt, allHours, line);
-    }
+    const readings = await readingsOf(deps, checked, seriesOf, quote, checkedAt, allHours);
+    if (!readings) continue;
+    const result = checkAlert(alert, quote, checked.state, checkedAt, allHours, readings);
     if (result.kind === "watch") deps.store.recordWatch(checked, result.state);
     if (result.kind !== "fire") continue;
     const notice = deps.store.recordFire(checked, result.state, result.fire, alertMessage(alert, result.fire));

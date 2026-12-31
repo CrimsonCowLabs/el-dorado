@@ -13,7 +13,8 @@
 // A crossing is measured on bars: it fires on the bar where the line is on the other side from
 // where it was at the bar before, so it fires on the bar the cross happens in, whenever in that
 // bar the check sees it, and the last check's price plays no part. Only the bar the time is in
-// now is checked: a cross on bars from before (a day the server was down) never fires late.
+// now is checked: a cross on bars from before (a day the server was down) never fires late. The
+// check itself is alerts.ts's checkIndicatorCondition, on conditions.ts's seriesConditionAt.
 //
 // An alert on a Plugin's Indicator waits while that Plugin is switched off: it is skipped, says
 // so ("paused: the example Plugin is switched off"), and is checked again once the Plugin is on.
@@ -30,21 +31,7 @@ import {
   type RegisteredIndicator,
 } from "../indicators/registry.js";
 import type { Sessions } from "../priceHistory.js";
-import {
-  barKey,
-  barKeyOfBar,
-  conditionMet,
-  isDelayed,
-  quoteWatched,
-  type AlertBarInterval,
-  type AlertCheck,
-  type AlertFire,
-  type AlertQuote,
-  type AlertState,
-  type IndicatorLineRef,
-  type IndicatorTarget,
-  type PriceAlertInput,
-} from "./alerts.js";
+import { barKey, barKeyOfBar, type AlertBarInterval, type AlertQuote, type IndicatorLineRef, type IndicatorTarget, type PriceAlertInput } from "./alerts.js";
 
 /** The Chart Window each Bar Interval's bars are read from, as the chart's interval picker loads
  * them (INTERVAL_WINDOW), in priceHistory's window keys (windowAt). */
@@ -250,50 +237,4 @@ export function indicatorAlertNames(registry: IndicatorRegistry, target: Indicat
     ...(target.of !== "price" && { subject: indicatorLineName(registry, target.of) }),
     ...(target.against !== "level" && { line: indicatorLineName(registry, target.against) }),
   };
-}
-
-/**
- * Checks one alert on an Indicator against its bars (indicatorAlertCalculator's), with the live
- * quote, at `now` (epoch ms). Skipped, with nothing changed, outside the Market Sessions a stock
- * alert watches, with no quote, or when the last bar isn't the bar the time is in now (the bars
- * have not caught up, or the market hasn't traded in it). Otherwise the condition is met on the
- * last bar's values, a crossing against the bar's before; a once-per-bar alert fires at most
- * once in each bar.
- */
-export function checkIndicatorAlert(
-  alert: Pick<PriceAlertInput, "condition" | "price" | "firing" | "interval" | "sessions">,
-  series: IndicatorAlertSeries,
-  quote: AlertQuote | null,
-  state: AlertState,
-  now: number,
-  allHours: boolean,
-  names: IndicatorAlertNames
-): AlertCheck {
-  if (!quote || !Number.isFinite(quote.price)) return { kind: "skip" };
-  if (!allHours && !quoteWatched(alert.sessions, quote, now)) return { kind: "skip" };
-  const last = series.bars.length - 1;
-  if (last < 0) return { kind: "skip" };
-  const bar = barKey(alert.interval, quote.time ?? now, allHours);
-  if (barKeyOfBar(alert.interval, series.bars[last].time, allHours) !== bar) return { kind: "skip" };
-  const levelAt = (i: number) => (series.against ? series.against[i] : alert.price);
-  const value = series.of[last];
-  const level = levelAt(last);
-  if (value === null || level === null) return { kind: "skip" };
-  const previous = last > 0 ? series.of[last - 1] : null;
-  const previousLevel = last > 0 ? levelAt(last - 1) : null;
-  const met = conditionMet(alert.condition, level, previousLevel === null ? null : previous, value, previousLevel ?? level);
-  const watched: AlertState = { lastPrice: quote.price, lastFiredBar: state.lastFiredBar };
-  if (!met || bar === state.lastFiredBar) return { kind: "watch", state: watched };
-  const fire: AlertFire = {
-    price: quote.price,
-    source: quote.source,
-    delayed: isDelayed(quote, now),
-    at: now,
-    level,
-    value,
-    barTime: series.bars[last].time,
-    ...(names.line !== undefined && { line: names.line }),
-    ...(names.subject !== undefined && { subject: names.subject }),
-  };
-  return { kind: "fire", state: { lastPrice: quote.price, lastFiredBar: bar }, fire };
 }

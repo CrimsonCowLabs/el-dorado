@@ -2,7 +2,7 @@ import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDrawingStore, type Drawing, type DrawingStore } from "../drawings.js";
 import { createIndicatorRegistry } from "../indicators/registry.js";
-import type { PriceAlertInput } from "./alerts.js";
+import { alertInputOfBody, type PriceAlertBody } from "./alerts.js";
 import type { ChannelConfigs, DeliveryResult } from "./delivery.js";
 import type { AlertWebhook, WebhookPayload } from "./webhook.js";
 import { checkPriceAlerts, type JobQuote, type PriceAlertJobDeps } from "./job.js";
@@ -14,7 +14,10 @@ const ANN = 1;
 const BEA = 2;
 const CORE = Date.parse("2026-12-29T15:00:00Z"); // 10:00 ET
 const LATE = Date.parse("2026-12-29T22:00:00Z"); // 17:00 ET
-const input: PriceAlertInput = {
+// Written as the API takes an alert, its one condition on the alert itself; kept as a condition
+// list of that one (#199).
+const listed = alertInputOfBody;
+const input: PriceAlertBody = {
   symbol: "AAPL",
   condition: "crossing",
   price: 200,
@@ -82,7 +85,7 @@ afterEach(() => db.close());
 
 describe("checkPriceAlerts", () => {
   it("fires a crossing alert once when the price crosses, kept for the app's next visit", async () => {
-    const alert = store.create(ANN, input)!;
+    const alert = store.create(ANN, listed(input))!;
     expect(await tick(199)).toEqual([]);
     const fired = await tick(201);
     expect(fired).toHaveLength(1);
@@ -96,7 +99,7 @@ describe("checkPriceAlerts", () => {
   });
 
   it("names the source and says a delayed price is delayed", async () => {
-    store.create(ANN, { ...input, condition: "greater-than" });
+    store.create(ANN, listed({ ...input, condition: "greater-than" }));
     now = CORE;
     prices.AAPL = { price: 201, source: "plugin:tastytrade", time: (CORE - 15 * 60_000) / 1000 };
     const [notice] = await checkPriceAlerts(deps());
@@ -105,7 +108,7 @@ describe("checkPriceAlerts", () => {
   });
 
   it("fires a once-per-bar alert at most once per bar", async () => {
-    store.create(ANN, { ...input, condition: "greater-than", firing: "once-per-bar", interval: "1m" });
+    store.create(ANN, listed({ ...input, condition: "greater-than", firing: "once-per-bar", interval: "1m" }));
     const times = [0, 20, 40, 60, 80, 100, 120].map((s) => CORE + s * 1000);
     const fired = [];
     for (const at of times) fired.push((await tick(201, at)).length);
@@ -114,8 +117,8 @@ describe("checkPriceAlerts", () => {
   });
 
   it("doesn't ask for or fire a core stock alert out of core hours, and watches crypto then", async () => {
-    store.create(ANN, { ...input, condition: "greater-than" });
-    store.create(ANN, { ...input, symbol: "BTC", condition: "greater-than" });
+    store.create(ANN, listed({ ...input, condition: "greater-than" }));
+    store.create(ANN, listed({ ...input, symbol: "BTC", condition: "greater-than" }));
     const fired = await tick(250, LATE);
     expect(asked).toEqual([["BTC"]]);
     expect(fired).toEqual([]);
@@ -124,8 +127,8 @@ describe("checkPriceAlerts", () => {
   });
 
   it("checks every alert on a symbol against one quote", async () => {
-    store.create(ANN, input);
-    store.create(BEA, input);
+    store.create(ANN, listed(input));
+    store.create(BEA, listed(input));
     await tick(199);
     await tick(201);
     expect(asked).toEqual([["AAPL"], ["AAPL"]]);
@@ -135,8 +138,8 @@ describe("checkPriceAlerts", () => {
 
   it("sends a fire to its own User's channels and keeps how each took it", async () => {
     channels[ANN] = { ntfy: { url: "https://ntfy.example/ann" }, telegram: { botToken: "1:x", chatId: "42" } };
-    store.create(ANN, { ...input, condition: "greater-than" });
-    store.create(BEA, { ...input, condition: "greater-than" });
+    store.create(ANN, listed({ ...input, condition: "greater-than" }));
+    store.create(BEA, listed({ ...input, condition: "greater-than" }));
     await tick(201);
     expect(deliveries).toEqual([{ configs: channels[ANN], message: "AAPL is above 200.00: 201.00 from Nasdaq, real-time." }]);
     expect(store.notices(ANN).notices[0].deliveries).toEqual({ ntfy: { ok: true }, telegram: { ok: false, error: "chat not found" } });
@@ -146,8 +149,8 @@ describe("checkPriceAlerts", () => {
   it("POSTs a fire to its alert's webhook (#197) and keeps how it went beside the channels'", async () => {
     channels[ANN] = { ntfy: { url: "https://ntfy.example/ann" } };
     const webhook = { url: "http://n8n.lan/hook", body: "" };
-    const alert = store.create(ANN, { ...input, condition: "greater-than", firing: "once-per-bar", interval: "5m", webhook })!;
-    store.create(BEA, { ...input, condition: "greater-than" });
+    const alert = store.create(ANN, listed({ ...input, condition: "greater-than", firing: "once-per-bar", interval: "5m", webhook }))!;
+    store.create(BEA, listed({ ...input, condition: "greater-than" }));
     await tick(201);
     await Promise.all(settling);
     expect(hooks).toEqual([
@@ -174,7 +177,7 @@ describe("checkPriceAlerts", () => {
     channels[ANN] = { telegram: { botToken: "1:x", chatId: "42" } };
     let fail!: (result: DeliveryResult) => void;
     hookAnswer = () => new Promise((resolve) => (fail = resolve));
-    store.create(ANN, { ...input, condition: "greater-than", webhook: { url: "http://n8n.lan/hook", body: "" } });
+    store.create(ANN, listed({ ...input, condition: "greater-than", webhook: { url: "http://n8n.lan/hook", body: "" } }));
     expect(await tick(201)).toHaveLength(1);
     expect(store.notices(ANN).notices[0].deliveries).toEqual({ telegram: { ok: false, error: "chat not found" } });
     fail({ ok: false, error: "the webhook answered 500 (tried 3 times)" });
@@ -186,14 +189,14 @@ describe("checkPriceAlerts", () => {
   });
 
   it("leaves an alert alone when the quote doesn't come", async () => {
-    const alert = store.create(ANN, { ...input, condition: "greater-than" })!;
+    const alert = store.create(ANN, listed({ ...input, condition: "greater-than" }))!;
     expect(await checkPriceAlerts(deps())).toEqual([]);
     expect(store.get(ANN, alert.id)!.status).toBe("active");
   });
 
   it("never checks a paused alert", async () => {
-    const alert = store.create(ANN, { ...input, condition: "greater-than" })!;
-    store.update(ANN, alert.id, { ...input, condition: "greater-than", status: "paused" });
+    const alert = store.create(ANN, listed({ ...input, condition: "greater-than" }))!;
+    store.update(ANN, alert.id, listed({ ...input, condition: "greater-than", status: "paused" }));
     const quotes = vi.fn(deps().quotes);
     await checkPriceAlerts({ ...deps(), quotes });
     expect(quotes).not.toHaveBeenCalled();
@@ -211,13 +214,13 @@ describe("checkPriceAlerts on line Drawings (#166)", () => {
     locked: false,
     hidden: false,
   });
-  const onLine: PriceAlertInput = { ...input, condition: "crossing-up", target: { kind: "drawing", drawingId: "d-line" } };
+  const onLine: PriceAlertBody = { ...input, condition: "crossing-up", target: { kind: "drawing", drawingId: "d-line" } };
 
   it("fires when the price crosses a rising trend line where it is now, with no browser open", async () => {
     // From 100 an hour before CORE, rising 10 an hour: 110 at CORE, 110.5 three minutes on.
     const t = CORE / 1000;
     drawings.put(ANN, line("trend", [[t - HOUR, 100], [t, 110]]));
-    store.create(ANN, onLine);
+    store.create(ANN, listed(onLine));
     expect(await tick(105, CORE)).toEqual([]);
     // Up through 100, where the line started: not where it is now.
     expect(await tick(108, CORE + 60_000)).toEqual([]);
@@ -227,7 +230,7 @@ describe("checkPriceAlerts on line Drawings (#166)", () => {
 
   it("checks the Drawing where it is now: moving it changes what is checked", async () => {
     drawings.put(ANN, line("hline", [[CORE / 1000, 200]]));
-    store.create(ANN, onLine);
+    store.create(ANN, listed(onLine));
     await tick(190);
     // Moved up to 210: a rise through 200, where it was, doesn't fire; one through 210 does.
     drawings.put(ANN, line("hline", [[CORE / 1000, 210]]));
@@ -239,7 +242,7 @@ describe("checkPriceAlerts on line Drawings (#166)", () => {
   it("follows the Drawing made into another line tool, and the change itself never fires it (#182)", async () => {
     const t = CORE / 1000;
     drawings.put(ANN, line("trend", [[t - HOUR, 190], [t, 200]]));
-    store.create(ANN, onLine);
+    store.create(ANN, listed(onLine));
     await tick(190);
     // Made a horizontal ray at 192: 190 to 195 would be a rise through it, but the change starts
     // the watch afresh, so only a rise seen after it fires.
@@ -253,7 +256,7 @@ describe("checkPriceAlerts on line Drawings (#166)", () => {
   it("watches afresh when only the tool changes, on the same points (#182)", async () => {
     const t = CORE / 1000;
     drawings.put(ANN, line("trend", [[t - HOUR, 190], [t, 200]]));
-    store.create(ANN, onLine);
+    store.create(ANN, listed(onLine));
     await tick(195);
     // A ray on the same points, at 200 now: 195 to 205 would be a rise through it, but the
     // change of tool starts the watch afresh.
@@ -265,7 +268,7 @@ describe("checkPriceAlerts on line Drawings (#166)", () => {
   });
 
   it("never fires an alert whose Drawing is gone, is another User's or is on another symbol", async () => {
-    store.create(ANN, onLine);
+    store.create(ANN, listed(onLine));
     drawings.put(BEA, line("hline", [[CORE / 1000, 200]]));
     await tick(190);
     expect(await tick(210)).toEqual([]);
@@ -279,7 +282,7 @@ describe("an alert's expiry (#198)", () => {
   it("never checks an alert past its expiry, by the job's own clock", async () => {
     // The store answers by the same clock as the job here.
     store = openPriceAlertStore(db, () => now);
-    store.create(ANN, { ...input, expiresOn: "2026-12-29" });
+    store.create(ANN, listed({ ...input, expiresOn: "2026-12-29" }));
     await tick(190, CORE);
     // 2026-12-30 10:00 ET: past it, so neither asked for nor fired.
     asked = [];
@@ -289,7 +292,7 @@ describe("an alert's expiry (#198)", () => {
 
   it("never fires one that expires while the round waits for its quotes", async () => {
     store = openPriceAlertStore(db, () => now);
-    store.create(ANN, { ...input, sessions: ["overnight"], expiresOn: "2026-12-29" });
+    store.create(ANN, listed({ ...input, sessions: ["overnight"], expiresOn: "2026-12-29" }));
     // 23:59:50 New York time on the 29th, in the overnight session: due, and watched.
     await tick(190, Date.parse("2026-12-30T04:59:50Z"));
     // The next round starts then too, but its quotes come after midnight New York time.
@@ -298,7 +301,7 @@ describe("an alert's expiry (#198)", () => {
     prices.AAPL = { price: 210, source: "nasdaq", time: null };
     expect(await checkPriceAlerts({ ...deps(), now: () => (reads++ === 0 ? now : midnight) })).toEqual([]);
     // Without the expiry, that round fires.
-    store.update(ANN, store.list(ANN)[0].id, { ...input, sessions: ["overnight"] });
+    store.update(ANN, store.list(ANN)[0].id, listed({ ...input, sessions: ["overnight"] }));
     await tick(190, now);
     reads = 0;
     prices.AAPL = { price: 210, source: "nasdaq", time: null };

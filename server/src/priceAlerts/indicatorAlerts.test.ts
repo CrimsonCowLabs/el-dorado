@@ -8,7 +8,7 @@ import type { ReadHistory } from "../indicators/forSymbol.js";
 import { createIndicatorRegistry, defineIndicator } from "../indicators/registry.js";
 import type { HistoryResult } from "../priceHistory.js";
 import { indicatorsRouter } from "../routes/indicators.js";
-import type { AlertFire, IndicatorLineRef, PriceAlertInput } from "./alerts.js";
+import { alertInputOfBody, type AlertFire, type IndicatorLineRef, type PriceAlertBody } from "./alerts.js";
 import { alertHistorySessions, indicatorAlertCalculator, indicatorAlertPause, withLiveTick } from "./indicatorAlerts.js";
 import { checkPriceAlerts, type JobQuote, type PriceAlertJobDeps } from "./job.js";
 import { openPriceAlertStore, type PriceAlertStore } from "./store.js";
@@ -78,7 +78,10 @@ const deps = (): PriceAlertJobDeps => ({
   log: () => {},
 });
 
-const input = (target: PriceAlertInput["target"], change: Partial<PriceAlertInput> = {}): PriceAlertInput => ({
+// Written as the API takes an alert, its one condition on the alert itself; kept as a condition
+// list of that one (#199).
+const listed = alertInputOfBody;
+const input = (target: PriceAlertBody["target"], change: Partial<PriceAlertBody> = {}): PriceAlertBody => ({
   symbol: "AAPL",
   condition: "crossing-up",
   price: 0,
@@ -164,7 +167,7 @@ afterEach(() => db.close());
 describe("an SMA 20 / SMA 50 cross alert", () => {
   it("fires on the bar where the cross happens, with no browser open, and on no other", async () => {
     const cross = await crossIndex();
-    const alert = store.create(ANN, input({ kind: "indicator", of: sma(20), against: sma(50) }))!;
+    const alert = store.create(ANN, listed(input({ kind: "indicator", of: sma(20), against: sma(50) })))!;
     // A day at a time, the cross falling on 2026-12-29: the days before it and after it are quiet.
     const days = ["2026-12-23", "2026-12-24", "2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31"];
     const fired: string[] = [];
@@ -181,7 +184,7 @@ describe("an SMA 20 / SMA 50 cross alert", () => {
 
   it("fires with the values the chart shows for that bar", async () => {
     const cross = await crossIndex();
-    store.create(ANN, input({ kind: "indicator", of: sma(20), against: sma(50) }));
+    store.create(ANN, listed(input({ kind: "indicator", of: sma(20), against: sma(50) })));
     dailyUpTo(cross, "2026-12-29");
     expect(await checkPriceAlerts(deps())).toHaveLength(1);
     // The chart posts the bars it loaded for 1D, the 50 warmup bars included, anchored at the window's first.
@@ -193,7 +196,7 @@ describe("an SMA 20 / SMA 50 cross alert", () => {
 
   it("never fires late for a cross on a bar before today's", async () => {
     const cross = await crossIndex();
-    store.create(ANN, input({ kind: "indicator", of: sma(20), against: sma(50) }));
+    store.create(ANN, listed(input({ kind: "indicator", of: sma(20), against: sma(50) })));
     dailyUpTo(cross, "2026-12-29");
     // The next day, before its bar has come: the bars still end on the cross.
     now = Date.parse("2026-12-30T15:00:00Z");
@@ -202,7 +205,7 @@ describe("an SMA 20 / SMA 50 cross alert", () => {
 
   it("fires once per bar on each bar the condition holds when it fires once per bar", async () => {
     const cross = await crossIndex();
-    store.create(ANN, input({ kind: "indicator", of: sma(20), against: sma(50) }, { condition: "greater-than", firing: "once-per-bar" }));
+    store.create(ANN, listed(input({ kind: "indicator", of: sma(20), against: sma(50) }, { condition: "greater-than", firing: "once-per-bar" })));
     dailyUpTo(cross + 1, "2026-12-29");
     expect(await checkPriceAlerts(deps())).toHaveLength(1);
     expect(await checkPriceAlerts(deps())).toEqual([]);
@@ -213,7 +216,7 @@ describe("an SMA 20 / SMA 50 cross alert", () => {
   it("reads each history and calculates each Indicator once a round, however many alerts read them", async () => {
     const cross = await crossIndex();
     const calculate = vi.spyOn(registry.get("sma")!.definition, "calculate");
-    for (let i = 0; i < 5; i++) store.create(ANN, input({ kind: "indicator", of: sma(20), against: sma(50) }));
+    for (let i = 0; i < 5; i++) store.create(ANN, listed(input({ kind: "indicator", of: sma(20), against: sma(50) })));
     dailyUpTo(cross, "2026-12-29");
     expect(await checkPriceAlerts(deps())).toHaveLength(5);
     expect(reads).toHaveLength(1);
@@ -224,27 +227,27 @@ describe("an SMA 20 / SMA 50 cross alert", () => {
 describe("an alert whose lines are edited (#180)", () => {
   it("watches the new lines afresh, so moving it to lines on the other side never fires it", async () => {
     const cross = await crossIndex();
-    const alert = store.create(ANN, input({ kind: "indicator", of: sma(20), against: sma(50) }))!;
+    const alert = store.create(ANN, listed(input({ kind: "indicator", of: sma(20), against: sma(50) })))!;
     // SMA 20 is under SMA 50 three bars before the cross: watched, no fire.
     dailyUpTo(cross - 3, "2026-12-23");
     expect(await checkPriceAlerts(deps())).toEqual([]);
-    expect(store.active()[0].state.lastPrice).not.toBeNull();
+    expect(store.active()[0].state.conditions[0].lastPrice).not.toBeNull();
     // Edited to SMA 5 crossing up SMA 20, which SMA 5 is already above on this bar and the last:
     // the subject is now on the other side, but the new lines cross on no bar, so it doesn't fire.
-    store.update(ANN, alert.id, input({ kind: "indicator", of: sma(5), against: sma(20) }));
-    expect(store.active()[0].state).toEqual({ lastPrice: null, lastFiredBar: null });
+    store.update(ANN, alert.id, listed(input({ kind: "indicator", of: sma(5), against: sma(20) })));
+    expect(store.active()[0].state).toEqual({ lastFiredBar: null, conditions: [] });
     expect(await checkPriceAlerts(deps())).toEqual([]);
     expect(store.get(ANN, alert.id)!.status).toBe("active");
   });
 
   it("never fires the old lines from a check that was running while it was edited", async () => {
     const cross = await crossIndex();
-    const alert = store.create(ANN, input({ kind: "indicator", of: sma(20), against: sma(50) }))!;
+    const alert = store.create(ANN, listed(input({ kind: "indicator", of: sma(20), against: sma(50) })))!;
     dailyUpTo(cross, "2026-12-29");
     // The User edits it to SMA 5 crossing up SMA 20 while the check reads the bars for the old lines.
-    duringRead = () => store.update(ANN, alert.id, input({ kind: "indicator", of: sma(5), against: sma(20) }));
+    duringRead = () => store.update(ANN, alert.id, listed(input({ kind: "indicator", of: sma(5), against: sma(20) })));
     expect(await checkPriceAlerts(deps())).toEqual([]);
-    expect(store.get(ANN, alert.id)).toMatchObject({ status: "active", lastFiredAt: null, target: { of: sma(5), against: sma(20) } });
+    expect(store.get(ANN, alert.id)).toMatchObject({ status: "active", lastFiredAt: null, conditions: [{ target: { of: sma(5), against: sma(20) } }] });
   });
 });
 
@@ -256,7 +259,7 @@ describe("other alerts on an Indicator", () => {
     history = { bars, windowStart: bars[0].time };
     now = (open + 5 * 300 + 120) * 1000;
     quote = { price: 99, source: "nasdaq", time: now };
-    store.create(ANN, input({ kind: "indicator", of: "price", against: sma(3) }, { interval: "5m" }));
+    store.create(ANN, listed(input({ kind: "indicator", of: "price", against: sma(3) }, { interval: "5m" })));
     expect(await checkPriceAlerts(deps())).toHaveLength(1);
     expect(reads[0]).toMatchObject({ window: "1D", sessions: "core", warmup: 3 });
     // The chart's last bar, ticked by the quote, and its SMA 3 there.
@@ -274,7 +277,7 @@ describe("other alerts on an Indicator", () => {
     now = Date.parse("2026-12-29T15:00:00Z");
     quote = { price: 130, source: "nasdaq", time: null };
     const momentum = { indicator: "example:momentum", params: { length: 5 }, output: "value" };
-    store.create(ANN, input({ kind: "indicator", of: momentum, against: "level" }, { price: 20 }));
+    store.create(ANN, listed(input({ kind: "indicator", of: momentum, against: "level" }, { price: 20 })));
     const [notice] = await checkPriceAlerts(deps());
     expect(fires[0]).toMatchObject({ value: 30, level: 20, subject: "Momentum 5" });
     expect(notice.message).toBe("AAPL's Momentum 5 crossed up through 20.00: Momentum 5 30.00 on the 1D bar of 2026-12-29, price 130.00 from Nasdaq, real-time.");
@@ -286,7 +289,7 @@ describe("other alerts on an Indicator", () => {
     history = { bars: days.map((time, i) => ({ time, open: closes[i], high: closes[i], low: closes[i], close: closes[i], volume: 0 })), windowStart: days[15] };
     now = Date.parse("2026-12-29T15:00:00Z");
     quote = { price: 130, source: "nasdaq", time: null };
-    const alert = store.create(ANN, input({ kind: "indicator", of: { indicator: "example:momentum", params: { length: 5 }, output: "value" }, against: "level" }, { price: 20 }))!;
+    const alert = store.create(ANN, listed(input({ kind: "indicator", of: { indicator: "example:momentum", params: { length: 5 }, output: "value" }, against: "level" }, { price: 20 })))!;
     exampleOn = false;
     expect(await checkPriceAlerts(deps())).toEqual([]);
     expect(reads).toEqual([]);

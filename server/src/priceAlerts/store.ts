@@ -15,6 +15,11 @@
 //
 // An alert past its expiry (#198) is answered `expired` and left out of the active ones, decided
 // at each read by the store's clock: what is stored is the status the User set.
+//
+// What an alert watches is kept as a condition list (#199, conditions.ts), and its checker state
+// as each condition's own memory beside the alert's last fired bar. An alert kept before then,
+// with one condition's fields on the alert itself, is moved to a list of that one condition, and
+// its state to that condition's, when the store is opened (upgradeConditionLists), once.
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { USER_ID_COLUMN_DDL } from "../users.js";
@@ -27,8 +32,10 @@ import {
   type AlertFire,
   type AlertShownStatus,
   type AlertState,
+  type ConditionState,
   type PriceAlertInput,
 } from "./alerts.js";
+import { conditionOfFields, type Condition } from "./conditions.js";
 import { lineAlertPrice } from "./lines.js";
 
 /** The most alerts a User keeps, active or not. */
@@ -164,6 +171,50 @@ type NoticeRow = {
   deliveries: string;
 };
 
+/**
+ * An alert's `data` and `state` as kept before #199, moved to a condition list: its one
+ * condition's fields (`condition`, `price`, `target`) become a list of that one condition, and
+ * the state's crossing memory (`lastPrice`, `lastLevel`, `lineKey`) that condition's. Kept as
+ * they are when already moved. Pure, so a test can read what is done to a row.
+ */
+export function conditionListOfRow(data: Record<string, unknown>, state: Record<string, unknown>): { data: Record<string, unknown>; state: Record<string, unknown> } {
+  let movedData = data;
+  if (!Array.isArray(data.conditions)) {
+    const { condition, price, target, ...alert } = data;
+    const conditions: Condition[] =
+      condition === undefined ? [] : [conditionOfFields({ condition, price, target } as Condition)];
+    movedData = { ...alert, conditions };
+  }
+  let movedState = state;
+  if (!Array.isArray(state.conditions)) {
+    const { lastPrice, lastLevel, lineKey, lastFiredBar } = state;
+    const memory: ConditionState = {
+      lastPrice: typeof lastPrice === "number" ? lastPrice : null,
+      ...(lastLevel !== undefined && { lastLevel: lastLevel as number | null }),
+      ...(lineKey !== undefined && { lineKey: lineKey as string | null }),
+    };
+    // A state with nothing remembered has no condition's memory to move.
+    const conditions = lastPrice === undefined || lastPrice === null ? [] : [memory];
+    movedState = { lastFiredBar: typeof lastFiredBar === "string" ? lastFiredBar : null, conditions };
+  }
+  return { data: movedData, state: movedState };
+}
+
+/** Moves every alert kept before #199 to a condition list (conditionListOfRow), in one
+ * transaction. A row already moved is left alone, so this is done once however often it runs. */
+function upgradeConditionLists(db: Database.Database): void {
+  const unmoved = db.prepare(
+    "SELECT user_id, id, data, state FROM price_alerts WHERE json_type(data, '$.conditions') IS NOT 'array' OR json_type(state, '$.conditions') IS NOT 'array'"
+  );
+  const set = db.prepare("UPDATE price_alerts SET data = ?, state = ? WHERE user_id = ? AND id = ?");
+  db.transaction(() => {
+    for (const row of unmoved.all() as Array<{ user_id: number; id: string; data: string; state: string }>) {
+      const moved = conditionListOfRow(JSON.parse(row.data) as Record<string, unknown>, JSON.parse(row.state) as Record<string, unknown>);
+      set.run(JSON.stringify(moved.data), JSON.stringify(moved.state), row.user_id, row.id);
+    }
+  })();
+}
+
 /** An alert's input as stored, with the status the User set. */
 function storedOf(row: AlertRow): PriceAlertInput {
   return { ...(JSON.parse(row.data) as PriceAlertInput), status: row.status as PriceAlertInput["status"] };
@@ -201,6 +252,7 @@ function noticeOf(row: NoticeRow): AlertNotice {
 /** Opens the Price Alerts kept in `db`, making their tables on first use. */
 export function openPriceAlertStore(db: Database.Database, now: () => number = Date.now): PriceAlertStore {
   db.exec(PRICE_ALERTS_SQL);
+  upgradeConditionLists(db);
   const iso = () => new Date(now()).toISOString();
   const COLUMNS = "user_id, id, data, state, revision, status, created_at, updated_at, triggered_at, last_fired_at";
   const listAll = db.prepare(`SELECT ${COLUMNS} FROM price_alerts WHERE user_id = ? ORDER BY rowid`);
@@ -218,7 +270,8 @@ export function openPriceAlertStore(db: Database.Database, now: () => number = D
   );
   const del = db.prepare("DELETE FROM price_alerts WHERE user_id = ? AND id = ?");
   const listDrawing = db.prepare(
-    `SELECT ${COLUMNS} FROM price_alerts WHERE user_id = ? AND json_extract(data, '$.target.drawingId') = ? ORDER BY rowid`
+    `SELECT ${COLUMNS} FROM price_alerts WHERE user_id = ?
+       AND EXISTS (SELECT 1 FROM json_each(data, '$.conditions') WHERE json_extract(value, '$.target.drawingId') = ?) ORDER BY rowid`
   );
   const activeAll = db.prepare(`SELECT ${COLUMNS} FROM price_alerts WHERE status = 'active' ORDER BY user_id, rowid`);
   const watch = db.prepare(
@@ -292,9 +345,14 @@ export function openPriceAlertStore(db: Database.Database, now: () => number = D
           continue;
         }
         // As stored, so an expired one (#198) keeps the status its User set.
-        const { target: _target, ...onPrice } = storedOf(row);
-        // Where the line is now, or (a line with no price above 0) the price it was saved at.
-        update(userId, row.id, { ...onPrice, price: price ?? onPrice.price });
+        const stored = storedOf(row);
+        const conditions = stored.conditions.map((condition) =>
+          condition.target?.kind === "drawing" && condition.target.drawingId === drawing.id
+            ? // Where the line is now, or (a line with no price above 0) the price it was saved at.
+              { condition: condition.condition, price: price ?? condition.price }
+            : condition
+        );
+        update(userId, row.id, { ...stored, conditions });
         kept++;
       }
       return { deleted, kept };
