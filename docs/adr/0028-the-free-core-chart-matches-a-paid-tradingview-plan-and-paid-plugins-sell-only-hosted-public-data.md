@@ -4,6 +4,8 @@ status: accepted
 
 # The Free Core chart matches a paid TradingView plan, and paid Plugins sell only hosted public data
 
+> **Partly superseded by [ADR-0029](0029-the-free-core-chart-moves-to-tradingview-premium-parity.md).** The chart's target moves from TradingView Plus to Premium, and ADR-0029's list of what stays out replaces this one's. The paid line, the no-upsell rule and lightweight-charts stand.
+
 El Dorado should replace a paid TradingView subscription for the self-hosting trader, and paid Plugins should still have something worth buying. The obvious way to do both is to keep the chart's premium features (more indicators, drawings, multi-chart layouts, alerts) behind a paid Plugin. ADR-0008 rules that out. Paid Plugin client packages are MIT and public, and the core carries no licensing code, so any feature that runs on the User's own machine can be unlocked by anyone who reads the source. Alerts are included, because a self-hosted server is always on.
 
 So the line is drawn by where the value runs, not by how premium a feature looks:
