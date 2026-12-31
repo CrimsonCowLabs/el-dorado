@@ -70,7 +70,16 @@ export interface CataloguePlugin {
   /** Whether it trades, so it takes a Trade Grant. */
   trades: boolean;
   /** The Plugin Settings it declared, in order, a select with its options (which App Help names, #221). */
-  settings: ReadonlyArray<{ key: string; label: string; type: string; perUser: boolean; options?: ReadonlyArray<{ value: string; label: string }> }>;
+  settings: ReadonlyArray<{
+    key: string;
+    label: string;
+    type: string;
+    perUser: boolean;
+    options?: ReadonlyArray<{ value: string; label: string }>;
+    /** Whether the Plugin can't work without it, as the loader normalizes `required` (`is` always a
+     * list): App Help names a Broker's credentials for an Order Environment from its `when`. */
+    required?: boolean | { when: { setting: string; is: readonly string[] } };
+  }>;
 }
 
 export declare const SETTINGS_PATH: "/settings";

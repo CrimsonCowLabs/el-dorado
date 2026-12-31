@@ -44,6 +44,9 @@ export type AppLabelId = keyof typeof APP_LABELS;
  * - `item`: a settings item by its fixed id, linked by its catalogue name.
  * - `broker`: the topic's Broker: its personal item, its Plugin's server item, or its name.
  * - `pluginSetting` / `pluginOption`: a Plugin Setting the Broker declared, or one of its options, by its label.
+ * - `requiredFor`: the Broker's Plugin Settings required while its Setting `key` is `value` (`required: { when }`),
+ *   by their labels and followed by "if it isn't set" or "if they aren't set"; a step with one is left out when
+ *   there are none.
  * - `page`: one of the app's pages, by its TopBar tab.
  */
 export type HelpPart =
@@ -53,6 +56,7 @@ export type HelpPart =
   | { broker: "item" | "plugin" | "name" }
   | { pluginSetting: string }
   | { pluginOption: [key: string, value: string] }
+  | { requiredFor: [key: string, value: string] }
   | { page: "workspace" | "accounts" };
 
 export interface HelpStep {
@@ -75,7 +79,7 @@ export interface HelpTopic {
   /** The steps make sense without naming the Broker. */
   brokerOptional?: boolean;
   /** Where the link goes. */
-  link: Exclude<HelpPart, string | { pluginSetting: string } | { pluginOption: [string, string] } | { label: AppLabelId }>;
+  link: Exclude<HelpPart, string | { pluginSetting: string } | { pluginOption: [string, string] } | { requiredFor: [string, string] } | { label: AppLabelId }>;
   steps: readonly HelpStep[];
   note?: readonly HelpPart[];
 }

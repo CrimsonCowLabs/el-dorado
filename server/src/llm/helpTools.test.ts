@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { readInstalledPackageJson } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
 import { memorySettingsStore, setPluginEnabled, setSettingsStore } from "../config.js";
 import type { LoadedPlugin } from "../plugins/loader.js";
+import { definePluginSetting } from "../plugins/settings.js";
 import { createAiToolRegistry } from "./toolRegistry.js";
 
 // The AI assistant's get_app_help (#221): steps in the app's own labels with a link, from the App
@@ -63,6 +64,33 @@ afterEach(() => {
   catalogue.setInstalledPlugins([]);
 });
 
+// A Broker with an Order Environment but credentials of its own, not tastytrade's (and one with none).
+const orderEnvironment = (defaultValue: string) => ({
+  key: "order_environment",
+  label: "Order Environment",
+  type: "select",
+  options: [
+    { value: "sandbox", label: "Sandbox" },
+    { value: "production", label: "Production" },
+  ],
+  default: defaultValue,
+  perUser: true,
+});
+const fakeBroker = (id: string, settings: unknown[]): LoadedPlugin => ({
+  name: `@crimsoncowlabs/el-dorado-plugin-${id}`,
+  id,
+  description: "",
+  enabledByDefault: true,
+  trades: true,
+  settings: settings.map(definePluginSetting),
+});
+const acme = fakeBroker("acme", [
+  orderEnvironment("production"),
+  { key: "live_api_key", label: "Live API key", type: "secret", perUser: true, required: { when: { setting: "order_environment", is: "production" } } },
+  { key: "paper_api_key", label: "Paper API key", type: "secret", perUser: true, required: { when: { setting: "order_environment", is: "sandbox" } } },
+]);
+const bare = fakeBroker("bare", [orderEnvironment("production")]);
+
 const ANN = { userId: 1 };
 const BEA = { userId: 2 };
 
@@ -84,6 +112,23 @@ describe("get_app_help", () => {
         ],
       }),
     });
+  });
+
+  it("names another Broker's own credentials for its Order Environment, and none when it declares none", async () => {
+    catalogue.setInstalledPlugins([tastytrade, acme, bare]);
+    const steps = async (topic: string, broker: string) => {
+      const result = await tools.runGetAppHelpTool({ topic, broker }, BEA);
+      if (!result.ok) throw new Error(result.error);
+      return result.help.steps;
+    };
+    expect((await steps("order-environment-production", "acme"))[2]).toBe("Fill in **Live API key** if it isn't set.");
+    expect((await steps("order-environment-sandbox", "acme"))[2]).toBe("Fill in **Paper API key** if it isn't set.");
+    for (const topic of ["order-environment-production", "order-environment-sandbox"]) {
+      for (const step of [...(await steps(topic, "acme")), ...(await steps(topic, "bare"))]) {
+        expect(step).not.toMatch(/client secret|refresh token|Fill in .*Paper.*Live|Fill in .*Live.*Paper/);
+      }
+      expect((await steps(topic, "bare")).some((s) => s.startsWith("Fill in"))).toBe(false);
+    }
   });
 
   it("has an Admin switch a Broker's Plugin on first, and tells a non-Admin only an Admin can", async () => {

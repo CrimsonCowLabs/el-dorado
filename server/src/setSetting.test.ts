@@ -48,6 +48,33 @@ const autotrader: LoadedPlugin = {
   settings: [definePluginSetting({ key: "strategy", label: "Strategy", type: "text", perUser: true })],
 };
 
+// A Broker with an Order Environment but credentials of its own, not tastytrade's (and one with none).
+const orderEnvironmentSetting = (defaultValue: string) => ({
+  key: "order_environment",
+  label: "Order Environment",
+  type: "select",
+  options: [
+    { value: "sandbox", label: "Sandbox" },
+    { value: "production", label: "Production" },
+  ],
+  default: defaultValue,
+  perUser: true,
+});
+const fakeBroker = (id: string, settings: unknown[]): LoadedPlugin => ({
+  name: `@crimsoncowlabs/el-dorado-plugin-${id}`,
+  id,
+  description: "",
+  enabledByDefault: true,
+  trades: true,
+  settings: settings.map(definePluginSetting),
+});
+const acme = fakeBroker("acme", [
+  orderEnvironmentSetting("production"),
+  { key: "live_api_key", label: "Live API key", type: "secret", perUser: true, required: { when: { setting: "order_environment", is: "production" } } },
+  { key: "paper_api_key", label: "Paper API key", type: "secret", perUser: true, required: { when: { setting: "order_environment", is: "sandbox" } } },
+]);
+const bare = fakeBroker("bare", [orderEnvironmentSetting("production")]);
+
 const ANN = { id: 1, role: "admin" as const };
 const BEA = { id: 2, role: "user" as const };
 
@@ -236,6 +263,18 @@ describe("ADR-0030's refused list, enforced on the server", () => {
     expect(orderEnvironment(BEA.id)).toBe("production");
     expect((await confirm(id, "sandbox")).status).toBe(200);
     expect(orderEnvironment(BEA.id)).toBe("sandbox");
+  });
+
+  it("refuses another Broker's Order Environment to production with its own steps, and allows the sandbox", async () => {
+    catalogue.setInstalledPlugins([tastytrade, acme, bare]);
+    for (const broker of [acme, bare]) {
+      const refused = await propose(BEA, { item: `brokers/${broker.id}`, setting: "order_environment", value: "production" });
+      expect(refused).toMatchObject({ ok: false, refused: true, help: [{ id: "order-environment-production", link: `/settings/brokers/${broker.id}` }] });
+      const steps = refused.ok ? [] : (refused.help ?? []).flatMap((h) => h.steps);
+      expect(steps.join("\n")).not.toMatch(/client secret|refresh token|Paper API key/);
+      expect(steps.some((s) => s.includes("Live API key"))).toBe(broker === acme);
+      expect(await propose(BEA, { item: `brokers/${broker.id}`, setting: "order_environment", value: "sandbox" })).toMatchObject({ ok: true });
+    }
   });
 
   it("refuses giving a Trade Grant, and allows revoking one, which is audited as the board's revoke is", async () => {

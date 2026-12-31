@@ -22,8 +22,14 @@ const tastytrade = plugin({
       ],
     },
     ...["production", "sandbox"].flatMap((env) => [
-      { key: `${env}_client_secret`, label: `${env[0].toUpperCase()}${env.slice(1)} client secret`, type: "secret", perUser: true },
-      { key: `${env}_refresh_token`, label: `${env[0].toUpperCase()}${env.slice(1)} refresh token`, type: "secret", perUser: true },
+      // Required while the Order Environment is this one, as the real Plugin declares them.
+      ...["client_secret", "refresh_token"].map((what) => ({
+        key: `${env}_${what}`,
+        label: `${env[0].toUpperCase()}${env.slice(1)} ${what.replace("_", " ")}`,
+        type: "secret",
+        perUser: true,
+        required: { when: { setting: "order_environment", is: [env] } },
+      })),
     ]),
   ],
 });
@@ -133,6 +139,74 @@ describe("App Help", () => {
       ok: false,
       error: "no such Broker for this topic; the Brokers are: tastytrade",
     });
+  });
+
+  it("names only the credentials a Broker declares for that Order Environment, and none when it declares none", () => {
+    const orderEnvironment = tastytrade.settings[0];
+    // Credentials of its own, required while the Order Environment is one or the other.
+    const acme = plugin({
+      id: "acme",
+      trades: true,
+      settings: [
+        orderEnvironment,
+        { key: "live_api_key", label: "Live API key", type: "secret", perUser: true, required: { when: { setting: "order_environment", is: ["production"] } } },
+        { key: "live_account", label: "Live account", type: "text", perUser: true, required: { when: { setting: "order_environment", is: ["production"] } } },
+        { key: "paper_api_key", label: "Paper API key", type: "secret", perUser: true, required: { when: { setting: "order_environment", is: ["sandbox"] } } },
+        { key: "nickname", label: "Nickname", type: "text", perUser: true, required: true },
+        // The server's, on its Plugin's item rather than the Broker's: not one the User fills in there.
+        { key: "partner_key", label: "Partner key", type: "secret", perUser: false, required: { when: { setting: "order_environment", is: ["production"] } } },
+      ],
+    });
+    // An Order Environment and nothing it requires.
+    const bare = plugin({ id: "bare", trades: true, settings: [orderEnvironment] });
+    const plugins = [tastytrade, acme, bare];
+    const steps = (topic, broker) => help({ topic, broker, admin: false, plugins }).steps;
+
+    expect(steps("order-environment-production", "acme").slice(1, 3)).toEqual([
+      "Set **Order Environment** to **Production (real money)**.",
+      "Fill in **Live API key** and **Live account** if they aren't set.",
+    ]);
+    expect(steps("order-environment-sandbox", "acme").slice(1, 3)).toEqual([
+      "Set **Order Environment** to **Sandbox (paper trading)**.",
+      "Fill in **Paper API key** if it isn't set.",
+    ]);
+    expect(steps("order-environment-production", "bare")).toEqual([
+      "Open [Settings › bare](/settings/brokers/bare).",
+      "Set **Order Environment** to **Production (real money)**.",
+      "Press **Save**, then **Check**.",
+      "Link a production account with **LINK ACCOUNT** in a **Portfolio** widget on the [Workspace](/).",
+    ]);
+    expect(steps("order-environment-sandbox", "bare")).toEqual([
+      "Open [Settings › bare](/settings/brokers/bare).",
+      "Set **Order Environment** to **Sandbox (paper trading)**.",
+      "Press **Save**.",
+    ]);
+    // Every label in bold is the app's or one the Broker declared (a Setting or an option), for an
+    // Admin or not, its Plugin on or off.
+    for (const broker of [acme, bare]) {
+      const own = new Set([
+        ...Object.values(APP_LABELS),
+        ...broker.settings.flatMap((s) => [s.label, ...(s.options ?? []).map((o) => o.label)]),
+      ]);
+      for (const topic of ["order-environment-production", "order-environment-sandbox"]) {
+        for (const admin of [true, false]) {
+          for (const enabled of [true, false]) {
+            const h = help({ topic, broker: broker.id, admin, plugins: [{ ...broker, enabled }] });
+            for (const step of h.steps) {
+              expect(step).not.toMatch(/client secret|refresh token|Partner key|Nickname/i);
+              for (const [, label] of step.matchAll(/\*\*([^*]+)\*\*/g)) expect(own, `${topic}: ${step}`).toContain(label);
+            }
+          }
+        }
+      }
+    }
+    // The assistant is refused production for either with these steps, and allowed the sandbox.
+    for (const broker of [acme, bare]) {
+      const item = settingsCatalogue({ admin: false, plugins: [broker] }).find((i) => i.id === `brokers/${broker.id}`);
+      const setting = item?.settings.find((s) => s.kind === "plugin" && s.key === "order_environment");
+      expect(refusedChange(item, setting, "production")).toEqual({ change: "switching a Broker's Order Environment to production", topics: ["order-environment-production"] });
+      expect(refusedChange(item, setting, "sandbox")).toBeNull();
+    }
   });
 
   it("asks which Broker when it matters, and knows one by its board name", () => {

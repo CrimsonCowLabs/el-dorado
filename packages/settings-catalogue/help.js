@@ -11,6 +11,9 @@
 //   themselves (web/lib/appHelpLabels.test.ts fails if one stops doing so);
 // - a Broker's own Plugin Setting or one of its options, by key, with the label the Plugin
 //   declared (tastytrade's Order Environment);
+// - the Broker's Plugin Settings of each User's own that are required while one of its Settings
+//   has a value (its credentials for an Order Environment), as the Plugin declared them with
+//   `required: { when }`;
 // - one of the app's pages (the Workspace, Accounts), by its TopBar tab.
 // A non-Admin never gets steps on a Server item: they are told an Admin has to make the change.
 
@@ -168,7 +171,7 @@ export const HELP_TOPICS = Object.freeze(
       steps: [
         open(BROKER_ITEM),
         { parts: ["Set ", { pluginSetting: ORDER_ENVIRONMENT }, " to ", { pluginOption: [ORDER_ENVIRONMENT, "production"] }, "."] },
-        { parts: ["Fill in ", { pluginSetting: "production_client_secret" }, " and ", { pluginSetting: "production_refresh_token" }, " if they aren't set."] },
+        { parts: ["Fill in ", { requiredFor: [ORDER_ENVIRONMENT, "production"] }, "."] },
         { parts: ["Press ", L("SAVE"), ", then ", L("CHECK"), "."] },
         { parts: ["Link a production account with ", L("LINK_ACCOUNT"), " in a ", L("PORTFOLIO_WIDGET"), " widget on the ", P("workspace"), "."] },
       ],
@@ -182,7 +185,7 @@ export const HELP_TOPICS = Object.freeze(
       steps: [
         open(BROKER_ITEM),
         { parts: ["Set ", { pluginSetting: ORDER_ENVIRONMENT }, " to ", { pluginOption: [ORDER_ENVIRONMENT, "sandbox"] }, "."] },
-        { parts: ["Fill in ", { pluginSetting: "sandbox_client_secret" }, " and ", { pluginSetting: "sandbox_refresh_token" }, " if they aren't set."] },
+        { parts: ["Fill in ", { requiredFor: [ORDER_ENVIRONMENT, "sandbox"] }, "."] },
         SAVE_STEP,
       ],
       note: ["A Linked Portfolio stays in the environment it was linked in."],
@@ -353,6 +356,8 @@ export function appHelp({ topic: topicId, item, broker, admin, plugins }) {
     if (step.when === "plugin-off" && pluginOn) continue;
     if (step.when === "plugin-on" && !pluginOn) continue;
     if (step.when === "broker-settings" && !(plugin && pluginOn && plugin.settings.some((s) => s.perUser))) continue;
+    // A Broker that declares nothing required for that value has nothing to fill in.
+    if (step.parts.some((p) => typeof p !== "string" && "requiredFor" in p && requiredFor(ctx, p.requiredFor).length === 0)) continue;
     if (step.admin && !isAdmin) {
       adminOnly = true;
       continue;
@@ -467,6 +472,11 @@ function render(parts, ctx) {
         return ref.id.startsWith(PLUGIN_PREFIX) && !ctx.admin ? itemNamed(ref) : itemLink(ref);
       }
       if ("pluginSetting" in part) return `**${pluginSettingOf(ctx, part.pluginSetting).label}**`;
+      if ("requiredFor" in part) {
+        const labels = requiredFor(ctx, part.requiredFor).map((s) => `**${s.label}**`);
+        const list = labels.length > 1 ? `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)}` : labels[0];
+        return `${list} ${labels.length > 1 ? "if they aren't set" : "if it isn't set"}`;
+      }
       const [key, value] = part.pluginOption;
       const option = pluginSettingOf(ctx, key).options?.find((o) => o.value === value);
       if (!option) throw new Error(`App Help names an option ${key}=${value} its Plugin doesn't have`);
@@ -480,4 +490,23 @@ function pluginSettingOf(ctx, key) {
   const setting = ctx.plugin?.settings.find((s) => s.key === key);
   if (!setting) throw new Error(`App Help names a Plugin Setting its Plugin doesn't have: ${key}`);
   return setting;
+}
+
+/**
+ * The Broker's Plugin Settings required while its Setting `key` is `value`, in the order it
+ * declared them: those whose `required.when` names that Setting and value (tastytrade's two
+ * credentials for each Order Environment). Read from the Plugin's own declarations rather than
+ * by key, so a Broker with other credentials gets its own, and one that declares none gets none.
+ * Only each User's own (`perUser`) ones: the step is on the Broker's personal item, which shows
+ * no server Setting.
+ * @param {Ctx} ctx @param {readonly [key: string, value: string]} requirement
+ */
+function requiredFor(ctx, [key, value]) {
+  // Throws, like any other reference, if the Broker has no Setting `key` (or there is no Broker).
+  const plugin = /** @type {import("./index.js").CataloguePlugin} */ (ctx.plugin);
+  pluginSettingOf(ctx, key);
+  return plugin.settings.filter((s) => {
+    const when = typeof s.required === "object" ? s.required.when : undefined;
+    return s.perUser && when?.setting === key && when.is.includes(value);
+  });
 }
