@@ -138,7 +138,7 @@ function pickSession(data, name) {
  */
 
 /**
- * How many bars start at each ET time of day ("09:30"), in time-of-day order: where an
+ * How many bars start at each ET time of day (such as 09:30), in time-of-day order: where an
  * interval's bars are aligned, read at a glance.
  * @param {Array<{ et: string }>} bars
  */
