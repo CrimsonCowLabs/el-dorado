@@ -59,7 +59,7 @@ describe("TradesLayer (#205)", () => {
     const layer = new TradesLayer(chart);
     layer.attachTo(series);
     const marks: TradeMark[] = [{ trade: trade({}), entry: 2, exit: 5 }];
-    layer.setMarks(marks, 9);
+    layer.setMarks(marks);
     const ops = draw(layer);
     // The line from (50, 200) to (110, 180), green for a win.
     expect(ops.slice(0, 3)).toEqual([
@@ -83,9 +83,8 @@ describe("TradesLayer (#205)", () => {
     layer.setMarks(
       [
         { trade: trade({ id: 1, pnl: -3 }), entry: 1, exit: 2 },
-        { trade: trade({ id: 2, side: "short", exitTime: null, open: true, exitPrice: 90 }), entry: 4, exit: null },
-      ],
-      9
+        { trade: trade({ id: 2, side: "short", exitTime: null, open: true, exitPrice: 90 }), entry: 4, exit: 9 },
+      ]
     );
     const ops = draw(layer);
     const strokes = ops.filter((o) => o.op === "stroke");
@@ -103,8 +102,7 @@ describe("TradesLayer (#205)", () => {
       [
         { trade: trade({ id: 1 }), entry: 1, exit: 2 },
         { trade: trade({ id: 2 }), entry: 4, exit: 6 },
-      ],
-      9
+      ]
     );
     layer.setFocused(1);
     const ops = draw(layer);
@@ -112,7 +110,7 @@ describe("TradesLayer (#205)", () => {
     expect(lines.at(-1)).toMatchObject({ strokeStyle: "#ffb020", dash: [] });
     expect(ops.filter((o) => o.op.startsWith("text")).map((o) => o.op)).toEqual(["text 2", "text 1"]);
 
-    layer.setMarks([], 9);
+    layer.setMarks([]);
     expect(draw(layer)).toEqual([]);
   });
 });

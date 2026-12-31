@@ -24,34 +24,38 @@ const NOW = at("2026-12-31");
 
 describe("placeTrades (#205)", () => {
   it("puts each fill on its own 1D bar, an open trade with no exit", () => {
-    const marks = placeTrades([trade(1, "2026-03-03", "2026-03-10"), trade(2, "2026-03-12", null)], daily, NOW);
+    const marks = placeTrades({ trades: [trade(1, "2026-03-03", "2026-03-10"), trade(2, "2026-03-12", null)], lastBar: daily[9] }, daily, NOW);
+    // The open one runs to the run's last bar, where it is marked to the close.
     expect(marks.map((m) => [m.trade.id, m.entry, m.exit])).toEqual([
       [1, 1, 6],
-      [2, 8, null],
+      [2, 8, 9],
     ]);
   });
 
   it("puts a fill on its week's bar at 1W and its month's at 1M", () => {
     const weekly = [at("2026-02-23"), at("2026-03-02"), at("2026-03-09"), at("2026-03-16")];
-    expect(placeTrades([trade(1, "2026-03-04", "2026-03-12")], weekly, NOW).map((m) => [m.entry, m.exit])).toEqual([[1, 2]]);
+    expect(placeTrades({ trades: [trade(1, "2026-03-04", "2026-03-12")], lastBar: daily[9] }, weekly, NOW).map((m) => [m.entry, m.exit])).toEqual([[1, 2]]);
     const monthly = [at("2026-01-02"), at("2026-02-02"), at("2026-03-02"), at("2026-04-01")];
-    expect(placeTrades([trade(1, "2026-02-10", "2026-03-12")], monthly, NOW).map((m) => [m.entry, m.exit])).toEqual([[1, 2]]);
+    expect(placeTrades({ trades: [trade(1, "2026-02-10", "2026-03-12")], lastBar: daily[9] }, monthly, NOW).map((m) => [m.entry, m.exit])).toEqual([[1, 2]]);
   });
 
   it("puts a fill on the intraday bar holding its day's 09:30 open in New York", () => {
     // 2026-03-10 (EDT): hourly bars from 08:30 to 15:30 New York time, 12:30 to 19:30 UTC.
     const hourly = Array.from({ length: 8 }, (_, i) => at("2026-03-10") + (12 * 60 + 30) * 60 + i * 3_600);
-    const [mark] = placeTrades([trade(1, "2026-03-10", null)], hourly, NOW);
+    const [mark] = placeTrades({ trades: [trade(1, "2026-03-10", "2026-03-10")], lastBar: at("2026-03-10") }, hourly, NOW);
     // 13:30 UTC is 09:30 there: the second bar.
     expect(mark.entry).toBe(1);
   });
 
   it("leaves out a fill before the first bar or past the last drawn one, and a trade with neither", () => {
     const shown = daily.slice(2, 7); // 03-04 through 03-10, as a replay at 03-10 shows them
-    const marks = placeTrades([trade(1, "2026-03-02", "2026-03-05"), trade(2, "2026-03-09", "2026-03-12"), trade(3, "2026-03-12", "2026-03-13")], shown, NOW);
+    const trades = [trade(1, "2026-03-02", "2026-03-05"), trade(2, "2026-03-09", "2026-03-12"), trade(3, "2026-03-12", "2026-03-13"), trade(4, "2026-03-10", null)];
+    const marks = placeTrades({ trades, lastBar: daily[9] }, shown, NOW);
+    // An open trade's mark at the run's last close is a price the replay hasn't got to.
     expect(marks.map((m) => [m.trade.id, m.entry, m.exit])).toEqual([
       [1, null, 1],
       [2, 3, null],
+      [4, 4, null],
     ]);
   });
 
@@ -78,7 +82,7 @@ describe("tradeRange (#205)", () => {
 });
 
 const result = (symbol: string): BacktestResult =>
-  ({ symbol, side: "long", trades: [trade(1, "2026-03-03", null)], ranAt: "2026-12-30T22:00:00.000Z" }) as unknown as BacktestResult;
+  ({ symbol, side: "long", trades: [trade(1, "2026-03-03", null)], range: { from: daily[0], to: daily[9], bars: 10 } }) as unknown as BacktestResult;
 
 describe("the page's Backtest trades (#205)", () => {
   beforeEach(() => useBacktestChart.setState({ bySymbol: {}, focus: null }));
@@ -98,8 +102,8 @@ describe("the page's Backtest trades (#205)", () => {
   it("takes a widget's trades down when it goes, and a trade asked for with them", () => {
     const { show, drop, focusTrade } = useBacktestChart.getState();
     show("b1", result("AAPL"));
-    focusTrade("AAPL", 1);
-    expect(useBacktestChart.getState().focus).toMatchObject({ symbol: "AAPL", tradeId: 1 });
+    focusTrade("b1", "AAPL", 1);
+    expect(useBacktestChart.getState().focus).toMatchObject({ owner: "b1", symbol: "AAPL", tradeId: 1 });
     drop("b2");
     expect(useBacktestChart.getState().bySymbol.AAPL).toBeDefined();
     drop("b1");
@@ -108,9 +112,9 @@ describe("the page's Backtest trades (#205)", () => {
 
   it("tells a second click on the same trade from the first", () => {
     const { focusTrade } = useBacktestChart.getState();
-    focusTrade("AAPL", 1);
+    focusTrade("b1", "AAPL", 1);
     const first = useBacktestChart.getState().focus!.nonce;
-    focusTrade("AAPL", 1);
+    focusTrade("b1", "AAPL", 1);
     expect(useBacktestChart.getState().focus!.nonce).not.toBe(first);
   });
 });

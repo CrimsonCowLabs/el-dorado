@@ -173,7 +173,7 @@ describe("BacktestWidget", () => {
     expect(useBacktestChart.getState().bySymbol.AAPL).toMatchObject({ owner: "w-backtest", side: "long", trades: RESULT.trades });
 
     fireEvent.click(within(report).getByRole("button", { name: "Show trade 2 on the chart" }));
-    expect(useBacktestChart.getState().focus).toMatchObject({ symbol: "AAPL", tradeId: 2 });
+    expect(useBacktestChart.getState().focus).toMatchObject({ owner: "w-backtest", symbol: "AAPL", tradeId: 2 });
     const rows = within(within(report).getByRole("table", { name: "Trades" })).getAllByRole("row").slice(1);
     await waitFor(() => expect(rows[1].classList.contains("active")).toBe(true));
     expect(rows[0].classList.contains("active")).toBe(false);
@@ -183,5 +183,19 @@ describe("BacktestWidget", () => {
 
     unmount();
     expect(useBacktestChart.getState()).toMatchObject({ bySymbol: {}, focus: null });
+  });
+
+  it("puts nothing up for the charts from a run that ends after it went (#205)", async () => {
+    let finish: (r: Response) => void = () => {};
+    const pending = new Promise<Response>((resolve) => (finish = resolve));
+    const { unmount } = show();
+    await screen.findAllByRole("option", { name: "SMA" });
+    // The run's answer comes once the widget has gone.
+    fetchMock.mockImplementationOnce(async () => pending);
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    unmount();
+    finish(new Response(JSON.stringify(RESULT)));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(useBacktestChart.getState().bySymbol).toEqual({});
   });
 });

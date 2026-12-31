@@ -12,13 +12,14 @@
 // holding 09:30 New York time on intraday bars.
 import { create } from "zustand";
 import type { BacktestResult, BacktestTrade } from "./backtest";
-import { barPeriods, eventPlacer } from "./chartOverlays";
+import { barPeriods, eventPlacer, utcDay } from "./chartOverlays";
 
-/** One symbol's trades as the Backtest widget `owner` last ran them. */
-export type ShownBacktest = { owner: string; symbol: string; side: BacktestResult["side"]; trades: readonly BacktestTrade[]; ranAt: string };
+/** One symbol's trades as the Backtest widget `owner` last ran them; `lastBar` is the run's last
+ * bar's time, the close an open trade is marked to. */
+export type ShownBacktest = { owner: string; symbol: string; side: BacktestResult["side"]; trades: readonly BacktestTrade[]; lastBar: number };
 
-/** A trade asked to be shown on the charts of its symbol; `nonce` tells a second click on it from the first. */
-export type TradeFocus = { symbol: string; tradeId: number; nonce: number };
+/** A trade of `owner`'s run asked to be shown on the charts of its symbol; `nonce` tells a second click on it from the first. */
+export type TradeFocus = { owner: string; symbol: string; tradeId: number; nonce: number };
 
 type BacktestChartStore = {
   bySymbol: Record<string, ShownBacktest>;
@@ -27,7 +28,7 @@ type BacktestChartStore = {
   show: (owner: string, result: BacktestResult) => void;
   /** The trades the Backtest widget `owner` put up are taken down (it went, with its report). */
   drop: (owner: string) => void;
-  focusTrade: (symbol: string, tradeId: number) => void;
+  focusTrade: (owner: string, symbol: string, tradeId: number) => void;
 };
 
 let nonce = 0;
@@ -38,7 +39,7 @@ export const useBacktestChart = create<BacktestChartStore>((set) => ({
   show: (owner, result) =>
     set((s) => {
       const bySymbol = Object.fromEntries(Object.entries(s.bySymbol).filter(([, shown]) => shown.owner !== owner));
-      bySymbol[result.symbol] = { owner, symbol: result.symbol, side: result.side, trades: result.trades, ranAt: result.ranAt };
+      bySymbol[result.symbol] = { owner, symbol: result.symbol, side: result.side, trades: result.trades, lastBar: result.range.to };
       return { bySymbol, focus: s.focus?.symbol === result.symbol ? null : s.focus };
     }),
   drop: (owner) =>
@@ -48,46 +49,48 @@ export const useBacktestChart = create<BacktestChartStore>((set) => ({
       const bySymbol = Object.fromEntries(kept);
       return { bySymbol, focus: s.focus && bySymbol[s.focus.symbol] ? s.focus : null };
     }),
-  focusTrade: (symbol, tradeId) => set({ focus: { symbol, tradeId, nonce: ++nonce } }),
+  focusTrade: (owner, symbol, tradeId) => set({ focus: { owner, symbol, tradeId, nonce: ++nonce } }),
 }));
 
 /** A trade as the chart marks it: its fills' bars among the drawn ones (logical indexes), null for
- * a fill not among them (before the first bar loaded, after the last one drawn, or none yet). */
+ * a fill not among them (before the first bar loaded, after the last one drawn, or none yet). An
+ * open trade's `exit` is the run's last bar, where it is marked to that close. */
 export type TradeMark = { trade: BacktestTrade; entry: number | null; exit: number | null };
-
-const utcDay = (seconds: number) => new Date(seconds * 1000).toISOString().slice(0, 10);
 
 /**
  * Where a trade's fills go among the drawn bars (`times`, ascending), by their days, as a Chart
  * Overlay's events of those days go. A day after the last drawn bar's (a replay's moment before
  * it) isn't marked: the chart hasn't got there.
  */
-export function tradeMarker(times: readonly number[], now: number): (trade: BacktestTrade) => TradeMark {
+export function tradeMarker(times: readonly number[], lastBar: number, now: number): (trade: BacktestTrade) => TradeMark {
   if (times.length === 0) return (trade) => ({ trade, entry: null, exit: null });
-  const { intraday, days, periodOf } = barPeriods(times);
+  const { days, periodOfTime } = barDays(times);
   const lastDay = days[days.length - 1];
   const { placeDay } = eventPlacer(times, now);
   const place = (time: number | null): number | null => {
-    if (time === null) return null;
-    const day = utcDay(time);
-    if ((intraday ? day : periodOf(day)) > lastDay) return null;
-    return placeDay(day)?.logical ?? null;
+    if (time === null || periodOfTime(time) > lastDay) return null;
+    return placeDay(utcDay(time))?.logical ?? null;
   };
-  return (trade) => ({ trade, entry: place(trade.entryTime), exit: place(trade.exitTime) });
+  return (trade) => ({ trade, entry: place(trade.entryTime), exit: place(trade.open ? lastBar : trade.exitTime) });
+}
+
+/** The drawn bars' days, and the one a 1D bar's time is matched to among them. */
+function barDays(times: readonly number[]): { days: string[]; periodOfTime: (time: number) => string } {
+  const { intraday, days, periodOf } = barPeriods(times);
+  return { days, periodOfTime: (time) => (intraday ? utcDay(time) : periodOf(utcDay(time))) };
 }
 
 /** The trades with a fill among the drawn bars, as the chart marks them. */
-export function placeTrades(trades: readonly BacktestTrade[], times: readonly number[], now: number): TradeMark[] {
-  const mark = tradeMarker(times, now);
-  return trades.map(mark).filter((m) => m.entry !== null || m.exit !== null);
+export function placeTrades(shown: Pick<ShownBacktest, "trades" | "lastBar">, times: readonly number[], now: number): TradeMark[] {
+  const mark = tradeMarker(times, shown.lastBar, now);
+  return shown.trades.map(mark).filter((m) => m.entry !== null || m.exit !== null);
 }
 
 /** Whether a trade's entry is before the first drawn bar's day: the chart needs older bars, or another Bar Interval, to show it. */
 export function entryBeforeBars(trade: BacktestTrade, times: readonly number[]): boolean {
   if (times.length === 0) return true;
-  const { intraday, days, periodOf } = barPeriods(times);
-  const day = utcDay(trade.entryTime);
-  return (intraday ? day : periodOf(day)) < days[0];
+  const { days, periodOfTime } = barDays(times);
+  return periodOfTime(trade.entryTime) < days[0];
 }
 
 /** How many bars a chart with no view yet shows around a trade. */

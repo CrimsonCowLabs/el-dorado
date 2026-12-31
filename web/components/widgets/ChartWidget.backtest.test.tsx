@@ -91,7 +91,7 @@ const trade = (id: number, entryTime: number, exitTime: number | null): Backtest
   returnPercent: 10,
 });
 function backtest(trades: BacktestTrade[], symbol = "AAPL") {
-  act(() => useBacktestChart.getState().show("w-backtest", { symbol, side: "long", trades, ranAt: "2026-12-30T22:00:00.000Z" } as unknown as BacktestResult));
+  act(() => useBacktestChart.getState().show("w-backtest", { symbol, side: "long", trades, range: { from: daily[0].time, to: daily[49].time, bars: 50 } } as unknown as BacktestResult));
 }
 
 function Harness() {
@@ -136,7 +136,7 @@ describe("a Backtest's trades on the chart widget (#205)", () => {
     expect(screen.queryByRole("button", { name: "Backtest trades" })).toBeNull();
 
     backtest([trade(1, daily[20].time, daily[25].time), trade(2, daily[40].time, null)]);
-    await waitFor(() => expect(lastMarks()?.map((m) => [m.trade.id, m.entry, m.exit])).toEqual([[1, 20, 25], [2, 40, null]]));
+    await waitFor(() => expect(lastMarks()?.map((m) => [m.trade.id, m.entry, m.exit])).toEqual([[1, 20, 25], [2, 40, 49]]));
     expect(screen.getByRole("button", { name: "Backtest trades", pressed: true })).toBeTruthy();
   });
 
@@ -152,7 +152,7 @@ describe("a Backtest's trades on the chart widget (#205)", () => {
     expect(screen.getByRole("button", { name: "Backtest trades", pressed: false })).toBeTruthy();
     // A trade picked meanwhile doesn't move a chart not marking them.
     const before = fake.state.setRanges.length;
-    act(() => useBacktestChart.getState().focusTrade("AAPL", 1));
+    act(() => useBacktestChart.getState().focusTrade("w-backtest", "AAPL", 1));
     await new Promise((r) => setTimeout(r, 20));
     expect(fake.state.setRanges.length).toBe(before);
 
@@ -166,12 +166,24 @@ describe("a Backtest's trades on the chart widget (#205)", () => {
     backtest([trade(1, daily[30].time, daily[33].time)]);
     const width = fake.state.range!.to - fake.state.range!.from;
 
-    act(() => useBacktestChart.getState().focusTrade("AAPL", 1));
+    act(() => useBacktestChart.getState().focusTrade("w-backtest", "AAPL", 1));
     await waitFor(() => expect(fake.state.range!.from).toBeCloseTo(31.5 - width / 2));
     expect(fake.state.range!.to - fake.state.range!.from).toBeCloseTo(width);
     expect(olderCalls()).toEqual([]);
     // Saved as the User's view.
     await waitFor(() => expect(saved()).toMatchObject({ view: { range: { from: expect.any(Number), to: expect.any(Number) } } }));
+  });
+
+  it("doesn't scroll to a trade picked in another Backtest's report, nor after another symbol is picked", async () => {
+    show();
+    await loaded();
+    backtest([trade(1, daily[5].time, daily[8].time)]);
+    await waitFor(() => expect(lastMarks()).toHaveLength(1));
+    const before = fake.state.setRanges.length;
+    act(() => useBacktestChart.getState().focusTrade("w-other-backtest", "AAPL", 1));
+    act(() => useBacktestChart.getState().focusTrade("w-backtest", "MSFT", 1));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fake.state.setRanges.length).toBe(before);
   });
 
   it("loads older bars back to a trade before the bars loaded, at the same Bar Interval", async () => {
@@ -180,7 +192,7 @@ describe("a Backtest's trades on the chart widget (#205)", () => {
     const entry = daily[0].time - 30 * DAY;
     backtest([trade(1, entry, entry + 5 * DAY)]);
 
-    act(() => useBacktestChart.getState().focusTrade("AAPL", 1));
+    act(() => useBacktestChart.getState().focusTrade("w-backtest", "AAPL", 1));
     await waitFor(() => expect(olderCalls()).toEqual([`/api/history/AAPL?range=6M&before=${daily[0].time}&bars=${OLDER_PAGE_BARS}`]));
     // The trade's entry is the 30th bar before the window's first, once they are loaded.
     const at = OLDER_PAGE_BARS - 30;
@@ -195,13 +207,13 @@ describe("a Backtest's trades on the chart widget (#205)", () => {
     await loaded();
     // A trade on the last day is among the 5m bars: the Bar Interval stays.
     backtest([trade(1, LAST_DAY, null), trade(2, daily[30].time, daily[33].time)]);
-    act(() => useBacktestChart.getState().focusTrade("AAPL", 1));
+    act(() => useBacktestChart.getState().focusTrade("w-backtest", "AAPL", 1));
     // Its fill is at the open, 09:30 New York time, the bar at 14:30 UTC: the first.
     await waitFor(() => expect(lastMarks()?.map((m) => [m.trade.id, m.entry])).toEqual([[1, 0]]));
     await waitFor(() => expect(fake.state.range!.from).toBeLessThan(0));
     expect(saved()).toMatchObject({ interval: "5m" });
 
-    act(() => useBacktestChart.getState().focusTrade("AAPL", 2));
+    act(() => useBacktestChart.getState().focusTrade("w-backtest", "AAPL", 2));
     await waitFor(() => expect(saved()).toMatchObject({ interval: "1D", window: "1Y" }));
     await waitFor(() => expect(historyCalls()).toContain("/api/history/AAPL?range=1Y"));
     await waitFor(() => expect(fake.state.range!.from).toBeLessThan(30));

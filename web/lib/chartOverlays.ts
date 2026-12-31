@@ -47,7 +47,7 @@ export function newYorkDay(seconds: number): string {
 }
 
 /** The UTC day of a moment, YYYY-MM-DD: a daily bar's own day. */
-function utcDay(seconds: number): string {
+export function utcDay(seconds: number): string {
   return new Date(seconds * 1000).toISOString().slice(0, 10);
 }
 

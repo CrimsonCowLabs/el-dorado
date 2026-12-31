@@ -105,6 +105,7 @@ import {
   type ReplaySpeed,
 } from "../../lib/chartReplay";
 import { chartTimeOptions, hasIntradayBars } from "../../lib/chartTime";
+import { entryBeforeBars, placeTrades, tradeMarker, tradeRange, useBacktestChart } from "../../lib/backtestChart";
 import { CANVAS } from "../../lib/chartCanvas";
 import { CHART_TYPE_LABEL, CHART_TYPES, DOWN, HIGH_LOW, heikinAshi, LINE_COLOR, nextHeikinAshi, priceSeriesData, UP } from "../../lib/chartTypes";
 import { useDrawingsStore } from "../../lib/drawingsStore";
@@ -127,7 +128,6 @@ import ChartIndicatorsDialog from "./ChartIndicatorsDialog";
 import { LevelsLayer } from "./chartLevelsLayer";
 import { OverlayLayer } from "./chartOverlayLayer";
 import { TradesLayer } from "./chartTradesLayer";
-import { entryBeforeBars, placeTrades, tradeMarker, tradeRange, useBacktestChart } from "../../lib/backtestChart";
 import ChartOverlaysMenu from "./ChartOverlaysMenu";
 import { ProfileLayer } from "./chartProfileLayer";
 import ChartSymbolSearch from "./ChartSymbolSearch";
@@ -809,20 +809,22 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const shownBacktest = useBacktestChart((s) => s.bySymbol[symbol]);
   const tradesOn = state.backtestTrades && !!shownBacktest;
   const tradeMarks = useMemo(
-    () => (tradesOn && shownBacktest ? placeTrades(shownBacktest.trades, drawn.map((c) => c.time), Date.now() / 1000) : []),
+    () => (tradesOn && shownBacktest ? placeTrades(shownBacktest, drawn.map((c) => c.time), Date.now() / 1000) : []),
     [tradesOn, shownBacktest, drawn]
   );
   const tradesLayerRef = useRef<TradesLayer | null>(null);
   // A trade picked in the report, to scroll to once its bars are loaded: only one picked while
-  // this chart is open, and only while it marks the trades.
+  // this chart is open, of the run it marks, and only while it marks the trades. Another symbol
+  // picked meanwhile gives it up.
   const tradeFocus = useBacktestChart((s) => s.focus);
+  const focusOfShown = tradeFocus && shownBacktest && tradeFocus.symbol === symbol && tradeFocus.owner === shownBacktest.owner ? tradeFocus : null;
   const seenFocusRef = useRef(tradeFocus?.nonce ?? 0);
-  const [pendingTrade, setPendingTrade] = useState<number | null>(null);
+  const [pendingTrade, setPendingTrade] = useState<{ symbol: string; id: number } | null>(null);
   useEffect(() => {
     if (!tradeFocus || tradeFocus.nonce === seenFocusRef.current) return;
     seenFocusRef.current = tradeFocus.nonce;
-    if (tradeFocus.symbol === symbol && tradesOn) setPendingTrade(tradeFocus.tradeId);
-  }, [tradeFocus, symbol, tradesOn]);
+    if (focusOfShown && tradesOn) setPendingTrade({ symbol, id: focusOfShown.tradeId });
+  }, [tradeFocus, focusOfShown, symbol, tradesOn]);
   // The marker the pointer is over, or that was tapped (`pinned`), whose events are shown.
   const [overlayTip, setOverlayTip] = useState<{ spot: MarkerSpot; pinned: boolean } | null>(null);
 
@@ -1316,20 +1318,21 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // A Backtest's trades (#205), set after the series above are (re)built; the one picked last in
   // the report drawn in amber.
   useEffect(() => {
-    tradesLayerRef.current?.setMarks(tradeMarks, drawn.length - 1);
-  }, [tradeMarks, drawn, structureKey, hasBars]);
-  const focusedTrade = tradeFocus && tradeFocus.symbol === symbol ? tradeFocus.tradeId : null;
+    tradesLayerRef.current?.setMarks(tradeMarks);
+  }, [tradeMarks, structureKey, hasBars]);
+  const focusedTrade = focusOfShown?.tradeId ?? null;
   useEffect(() => {
     tradesLayerRef.current?.setFocused(focusedTrade);
   }, [focusedTrade, hasBars]);
   // A trade picked in the report is scrolled to, keeping the zoom: centred where it fits, else its
   // entry near the left edge. One whose entry is before the bars loaded loads older bars until it
   // is among them; on intraday bars, whose every bar would have to be loaded back to it, the chart
-  // goes to the Backtest's own 1D Bar Interval instead. The Bar Interval changes for nothing else.
+  // goes to the Backtest's own 1D Bar Interval instead (with the Link Group's other charts, where
+  // they share it). The Bar Interval changes for nothing else.
   useEffect(() => {
     const chart = chartRef.current;
     if (pendingTrade === null || !chart || drawn.length === 0) return;
-    const trade = shownBacktest?.trades.find((t) => t.id === pendingTrade);
+    const trade = pendingTrade.symbol === symbol ? shownBacktest?.trades.find((t) => t.id === pendingTrade.id) : undefined;
     if (!trade || !tradesOn) {
       setPendingTrade(null);
       return;
@@ -1342,7 +1345,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       return;
     }
     setPendingTrade(null);
-    const mark = tradeMarker(times, Date.now() / 1000)(trade);
+    const mark = tradeMarker(times, shownBacktest!.lastBar, Date.now() / 1000)(trade);
     // Its entry is after the bars a replay shows.
     if (mark.entry === null) return;
     const target = tradeRange(mark.entry, mark.exit, chart.timeScale().getVisibleLogicalRange(), times.length);
@@ -1354,7 +1357,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     setOverlayTip(null);
     chart.timeScale().setVisibleLogicalRange(target);
     saveViewSoon();
-  }, [pendingTrade, drawn, shownBacktest, tradesOn, older.exhausted, saveViewSoon]);
+  }, [pendingTrade, symbol, drawn, shownBacktest, tradesOn, older.exhausted, saveViewSoon]);
 
   // A marker's events show while the pointer is over it, and from a tap or click until the next
   // one elsewhere.

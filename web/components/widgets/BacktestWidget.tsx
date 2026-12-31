@@ -49,7 +49,7 @@ export default function BacktestWidget({ widget }: { widget: WidgetInstance }) {
   const options = useMemo(() => (infos ? indicatorLineOptions(infos) : null), [infos]);
   const showOnCharts = useBacktestChart((s) => s.show);
   const dropFromCharts = useBacktestChart((s) => s.drop);
-  const run = useMutation({ mutationFn: runBacktest, onSuccess: (result) => showOnCharts(widget.id, result) });
+  const run = useMutation({ mutationFn: runBacktest });
   // The charts' trades go with the widget, as its report does.
   useEffect(() => () => dropFromCharts(widget.id), [dropFromCharts, widget.id]);
 
@@ -90,7 +90,8 @@ export default function BacktestWidget({ widget }: { widget: WidgetInstance }) {
         onSubmit={(e) => {
           e.preventDefault();
           if (problem || run.isPending) return;
-          run.mutate(input);
+          // Given to this run alone, so a run that ends after the widget went puts nothing up.
+          run.mutate(input, { onSuccess: (result) => showOnCharts(widget.id, result) });
         }}
         // Keys typed here are the form's, not the Workspace's shortcuts.
         onKeyDown={(e) => e.stopPropagation()}
@@ -134,7 +135,7 @@ export default function BacktestWidget({ widget }: { widget: WidgetInstance }) {
           )}
         </div>
       </form>
-      {run.data && <BacktestReport result={run.data} />}
+      {run.data && <BacktestReport result={run.data} owner={widget.id} />}
     </div>
   );
 }
@@ -160,10 +161,10 @@ function RuleFields({ name, list, options }: { name: "Entry" | "Exit"; list: Con
 const signed = (value: number) => (value > 0 ? "up" : value < 0 ? "down" : "");
 
 /** A run's report: the summary figures, the equity curve and every trade. */
-function BacktestReport({ result }: { result: BacktestResult }) {
+function BacktestReport({ result, owner }: { result: BacktestResult; owner: string }) {
   const { summary: s } = result;
   const focusTrade = useBacktestChart((st) => st.focusTrade);
-  const focused = useBacktestChart((st) => (st.focus?.symbol === result.symbol ? st.focus.tradeId : null));
+  const focused = useBacktestChart((st) => (st.focus?.owner === owner && st.focus.symbol === result.symbol ? st.focus.tradeId : null));
   return (
     <div className="flex flex-col gap-1" aria-label="Backtest report">
       <p className="px-2 dim" role="status">
@@ -198,7 +199,7 @@ function BacktestReport({ result }: { result: BacktestResult }) {
         </thead>
         <tbody>
           {result.trades.map((t) => (
-            <tr key={t.id} data-trade-id={t.id} className={`backtest-trade ${focused === t.id ? "active" : ""}`} onClick={() => focusTrade(result.symbol, t.id)}>
+            <tr key={t.id} data-trade-id={t.id} className={`backtest-trade ${focused === t.id ? "active" : ""}`} onClick={() => focusTrade(owner, result.symbol, t.id)}>
               <td>
                 <button type="button" className="backtest-trade-show" aria-label={`Show trade ${t.id} on the chart`} title={`Scroll ${result.symbol}'s charts to this trade`}>
                   {t.id}
