@@ -24,8 +24,12 @@ export const PROPOSE_SETTING_CHANGE_TOOL: ToolDef = {
     "the steps it returns, numbered and as they come, so they make the change themselves. A Server item is an " +
     "Admin's to change: for an Admin you may propose Shared AI (SHARED_AI \"true\" or \"false\") and the Market " +
     "data order (setting quotes, priceBars or optionChains; value every Plugin id that serves it, first choice first, comma-separated, " +
-    "or \"\" for the plugins config order), which change it for every User on the server; for anyone else, tell " +
-    "them an Admin has to make the change. You may switch your own LLM Provider (LLM_PROVIDER on llm-provider), its " +
+    "or \"\" for the plugins config order) and switching a Plugin on or off (item plugins/<id>, setting enabled, " +
+    '"on" or "off"), which change it for every User on the server; for anyone else, tell ' +
+    "them an Admin has to make the change. Switching a Plugin on gives it no Trade Grant and no trading power by itself: an " +
+    "order still needs a Linked Portfolio, the Trading Switch and the User's confirmation. When the proposal of switching a " +
+    "Broker Plugin off lists freezes, tell the User those Linked Portfolios of theirs freeze at their last sync and take no " +
+    "orders while it is off, and that any other User's at that Broker freeze too. You may switch your own LLM Provider (LLM_PROVIDER on llm-provider), its " +
     "model (LLM_MODEL, or OLLAMA_MODEL on llm-advanced) or the Fallback Provider (FALLBACK_LLM_PROVIDER on llm-advanced, " +
     "\"\" for none) only to one that already works with the User's saved key: the server tests it first, and again at " +
     "confirm, and the change applies from the User's next message. When it doesn't work, the result says why and " +

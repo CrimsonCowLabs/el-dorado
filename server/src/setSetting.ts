@@ -16,9 +16,15 @@
 // - a Server item for a non-Admin, who is told an Admin has to make the change. An Admin's role is
 //   read from the users table at propose and again at confirm, so one demoted in between can't
 //   confirm. For an Admin, a Server Setting the catalogue marks `proposable` (Shared AI, each data
-//   kind's Market data order) may be proposed, and is saved as the server's, every User's, as the
-//   board's Server items are; any other (Sign-up, a Plugin's own server Settings) is refused, and
-//   switching a Plugin on or off waits for #225;
+//   kind's Market data order, a Plugin's switch) may be proposed, and is saved as the server's, every
+//   User's, as the board's Server items are; any other (Sign-up, a Plugin's own server Settings) is
+//   refused. Switching a Plugin (#225), Admin-only on the board too, is "on" or "off", confirmed only
+//   as proposed, so the card can't turn a switch-on into a switch-off nobody was told the cost of.
+//   Switching one on gives it no Trade Grant (ADR-0030): it trades nothing by itself, since an order
+//   still needs a Linked Portfolio, the Trading Switch and the User's confirmation. Switching off a
+//   Plugin that registered a Broker freezes every Linked Portfolio at it at its last sync: the
+//   proposal lists the proposing User's own (`freezes`), and the card says other Users' freeze too,
+//   naming none of theirs;
 // - an LLM Provider (LLM_PROVIDER, the Fallback Provider) or model (LLM_MODEL, OLLAMA_MODEL) the
 //   User's assistant wouldn't work with (#224). Each is checked with Test connection's own probe
 //   (llm/connectionTest.ts), on the User's saved key, base URL or Provider Sign-in with the change in
@@ -45,6 +51,9 @@
 // effects (an LLM check forgotten, a Trade Grant's own Audit Log Entry) match the board's.
 import {
   fixedSettingsItem,
+  PLUGIN_PREFIX,
+  PLUGIN_SWITCHED_OFF,
+  PLUGIN_SWITCHED_ON,
   settingsCatalogue,
   settingsItemNamed,
   TRADE_GRANT_GIVEN,
@@ -57,6 +66,7 @@ import { writeAuditLog } from "./audit.js";
 import type { CurrentUser } from "./auth.js";
 import { getSetting, sharedAi, type SettingName } from "./config.js";
 import { db } from "./db.js";
+import { linkedPortfoliosAt } from "./linkedPortfolios.js";
 import { testLlmConnection, CONNECTION_CHECKS, type ConnectionTestResult, type ConnectionTestValues } from "./llm/connectionTest.js";
 import { aiSourceFor } from "./llm/index.js";
 import { savedLlmCheckValues } from "./llm/onLoadCheck.js";
@@ -64,6 +74,7 @@ import { readSettings } from "./llm/settingsTools.js";
 import { FIRST_ADMIN_ID } from "./users.js";
 import type { LoadedPlugin } from "./plugins/loader.js";
 import type { MarketDataKind } from "@crimsoncowlabs/el-dorado-plugin-api";
+import { brokerRegistry } from "./plugins/brokers.js";
 import { marketDataSourceRegistry } from "./plugins/marketDataSources.js";
 import {
   parseMarketDataOrderChanges,
@@ -92,6 +103,9 @@ export type SetSettingPayload = {
   choices?: string[];
   /** A Server Setting (#223): the server's, every User's, not the Admin's own. */
   server?: true;
+  /** Switching a Broker Plugin off (#225): the proposing User's own Linked Portfolios at it, which
+   * freeze at their last sync (any other User's at it freeze too, and are never named here). */
+  freezes?: Array<{ id: number; name: string; accountName: string }>;
 };
 
 export type SetSettingRefused = {
@@ -279,9 +293,6 @@ function checkRules(user: CurrentUser, plugins: readonly LoadedPlugin[], request
       help: llmSetupHelp("llm-provider-setup"),
     };
   }
-  if (setting.kind === "plugin-enabled") {
-    return { ok: false, error: `Switching a Plugin on or off can't be proposed yet: give the steps for ${item.name} instead.`, forUser: `A Plugin can't be switched on or off from a proposal yet. ${yourself}`, help: itemHelp() };
-  }
   if (setting.kind === "plugin" && !setting.refused) {
     return { ok: false, error: `${label} is ${item.name}'s own Setting, which you can't propose a change to: give the steps for ${item.name} instead.`, forUser: `${label} can't be changed from a proposal. ${yourself}`, help: itemHelp() };
   }
@@ -295,6 +306,9 @@ function checkRules(user: CurrentUser, plugins: readonly LoadedPlugin[], request
   const to = setting.kind === "market-data-order" ? marketDataOrderIds(asked).join(", ") : asked;
   if (setting.kind === "trade-grant" && to !== TRADE_GRANT_GIVEN && to !== TRADE_GRANT_NOT_GIVEN) {
     return { ok: false, error: `A Trade Grant is "${TRADE_GRANT_GIVEN}" or "${TRADE_GRANT_NOT_GIVEN}".` };
+  }
+  if (setting.kind === "plugin-enabled" && to !== PLUGIN_SWITCHED_ON && to !== PLUGIN_SWITCHED_OFF) {
+    return { ok: false, error: `${label} of ${item.name} is "${PLUGIN_SWITCHED_ON}" or "${PLUGIN_SWITCHED_OFF}".` };
   }
   const refusal = refusedChange(item, setting, to);
   if (refusal) return refuse(refusal);
@@ -333,7 +347,9 @@ function checkRules(user: CurrentUser, plugins: readonly LoadedPlugin[], request
     if (ids.length > 0 && left.length > 0) return { ok: false, error: `Name every Plugin that serves ${label}, first choice first: ${left.join(", ")} ${left.length === 1 ? "is" : "are"} left out.` };
     save = () => saveMarketDataOrderChanges(parsed.orders);
   } else {
-    const fields = setting.kind === "trade-grant" ? { tradeGrant: to === TRADE_GRANT_GIVEN } : { [name]: to };
+    // A Plugin's switch alone: switching it on never touches its Trade Grant (ADR-0030).
+    const fields =
+      setting.kind === "trade-grant" ? { tradeGrant: to === TRADE_GRANT_GIVEN } : setting.kind === "plugin-enabled" ? { enabled: to === PLUGIN_SWITCHED_ON } : { [name]: to };
     const parsed = parsePluginSettingChanges(plugins, { [setting.pluginId]: fields }, actor);
     if ("error" in parsed) return { ok: false, error: parsed.error };
     save = () => savePluginSettingChanges(parsed.changes, user.id);
@@ -341,6 +357,13 @@ function checkRules(user: CurrentUser, plugins: readonly LoadedPlugin[], request
 
   const payload: SetSettingPayload = { item: item.id, itemName: item.name, link: item.href, setting: name, label, from, to };
   if ("refused" in setting && setting.refused) payload.choices = [...setting.refused.onlyTo];
+  if (setting.kind === "plugin-enabled") {
+    // Confirmed only as proposed: a switch-off's freezes were worked out for it alone.
+    payload.choices = [to];
+    const broker = brokerRegistry.list().some((b) => b.id === setting.pluginId);
+    // Only the User's own are named: another User's Portfolios are never theirs to see (#63).
+    if (to === PLUGIN_SWITCHED_OFF && broker) payload.freezes = linkedPortfoliosAt(brokerRegistry, user.id, setting.pluginId);
+  }
   // The first Admin's LLM Provider is the server's, every Shared AI User's while Shared AI lends it.
   if (server || (llm && user.id === FIRST_ADMIN_ID && sharedAi())) payload.server = true;
   if (!llm) return { ok: true, payload, save };
@@ -477,6 +500,18 @@ export async function confirmSetSetting(signedIn: CurrentUser, plugins: readonly
   if (!pendingSettingAction(user.id, id)) return { status: 404, body: { error: "pending action not found" } };
   if (withRoleNow(signedIn)?.role !== user.role) {
     return { status: 409, body: { error: "Your role changed while this was being checked. Try again." } };
+  }
+  // A Plugin's switch only as proposed (#225): a switch-off's freezes were worked out for it alone.
+  const isPluginSwitch = proposed.item.startsWith(PLUGIN_PREFIX) && proposed.setting === "enabled";
+  if (isPluginSwitch && value.trim() !== proposed.to) {
+    const reason = `${proposed.itemName} can only be switched ${proposed.to} by this proposal: reject it, and ask again for the other.`;
+    writeAuditLog({
+      userId: user.id,
+      eventType: "error",
+      summary: audit("confirm SET_SETTING refused").summary,
+      detail: { pendingActionId: pa.id, operation: "SET_SETTING", reason, scope: audit("confirm SET_SETTING refused").scope },
+    });
+    return { status: 409, body: { error: reason } };
   }
   if (!check.ok && check.unchanged) {
     const after = { item: proposed.item, setting: proposed.setting, from: value.trim(), to: value.trim() };

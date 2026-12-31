@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import PendingActionsWidget, { PendingActionCard, SERVER_SETTING_NOTE, SettingProposalCard, type PendingAction, type SettingPendingAction } from "./PendingActionsWidget";
+import PendingActionsWidget, { OTHERS_FREEZE_NOTE, PendingActionCard, SERVER_SETTING_NOTE, SettingProposalCard, type PendingAction, type SettingPendingAction } from "./PendingActionsWidget";
 
 // What a Pending Action's card shows and sends to the confirm route, server-rendered with
 // renderToStaticMarkup like PendingOrdersWidget.test.tsx. Each card's first mutation is its
@@ -160,6 +160,25 @@ describe("SettingProposalCard", () => {
     const sharedAi = { item: "shared-ai", itemName: "Shared AI", link: "/settings/shared-ai", setting: "SHARED_AI", label: "SHARED_AI", from: "false", to: "true", server: true };
     expect(renderToStaticMarkup(<SettingProposalCard pa={settingAction(sharedAi)} />)).toContain(SERVER_SETTING_NOTE);
     expect(renderToStaticMarkup(<SettingProposalCard pa={settingAction(tradingOff)} />)).not.toContain(SERVER_SETTING_NOTE);
+  });
+
+  it("lists the User's own Linked Portfolios that switching a Broker Plugin off freezes (#225), naming no one else's", () => {
+    const off = {
+      item: "plugins/tastytrade", itemName: "tastytrade Plugin", link: "/settings/plugins/tastytrade", setting: "enabled", label: "Switched on",
+      from: "on", to: "off", choices: ["off"], server: true, freezes: [{ id: 3, name: "Tasty IRA", accountName: "5WX01234" }],
+    };
+    const html = renderToStaticMarkup(<SettingProposalCard pa={settingAction(off)} />);
+    expect(html).toContain(SERVER_SETTING_NOTE);
+    expect(html).toContain("Freezes at their last sync, taking no orders while it is off: Tasty IRA (5WX01234).");
+    expect(html).toContain(OTHERS_FREEZE_NOTE);
+    expect(html).toMatch(/Switched on<\/span><span>on<\/span><span class="dim">→<\/span><span class="font-bold">off<\/span>/);
+    // With none of the User's own at it, it still says everyone else's freeze.
+    const none = renderToStaticMarkup(<SettingProposalCard pa={settingAction({ ...off, freezes: [] })} />);
+    expect(none).toContain("None of your Linked Portfolios are at it.");
+    expect(none).toContain(OTHERS_FREEZE_NOTE);
+    // Switching one on freezes nothing.
+    const on = renderToStaticMarkup(<SettingProposalCard pa={settingAction({ ...off, from: "off", to: "on", choices: ["on"], freezes: undefined })} />);
+    expect(on).not.toContain('data-testid="setting-proposal-freezes"');
   });
 
   it("can be edited when its Setting takes any value", () => {

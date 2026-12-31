@@ -26,7 +26,7 @@ export type SettingsItemId = string;
 export type CatalogueSetting =
   | { kind: "core"; name: string; secret: boolean; sendsSecret?: true; proposable?: true; refused?: SettingRefusal }
   | { kind: "plugin"; pluginId: string; key: string; label: string; secret: boolean; perUser: boolean; refused?: SettingRefusal }
-  | { kind: "plugin-enabled"; pluginId: string; secret: false }
+  | { kind: "plugin-enabled"; pluginId: string; secret: false; proposable: true }
   | { kind: "trade-grant"; pluginId: string; secret: false; refused: SettingRefusal }
   | { kind: "market-data-order"; dataKind: string; label: string; secret: false; proposable: true };
 
@@ -99,6 +99,8 @@ export declare const MARKET_DATA_ORDER_KINDS: ReadonlyArray<{ readonly dataKind:
 /** A Trade Grant's two values, as the AI assistant reads and proposes it. */
 export declare const TRADE_GRANT_GIVEN: "given";
 export declare const TRADE_GRANT_NOT_GIVEN: "not given";
+export declare const PLUGIN_SWITCHED_ON: "on";
+export declare const PLUGIN_SWITCHED_OFF: "off";
 
 /** The items with a fixed slug, Personal then Server, each in board order. */
 export declare const FIXED_SETTINGS_ITEMS: readonly FixedSettingsItem[];

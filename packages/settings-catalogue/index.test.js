@@ -70,7 +70,7 @@ describe("settingsCatalogue", () => {
       group: "server",
       href: "/settings/plugins/tastytrade",
       settings: [
-        { kind: "plugin-enabled", pluginId: "tastytrade", secret: false },
+        { kind: "plugin-enabled", pluginId: "tastytrade", secret: false, proposable: true },
         { kind: "plugin", pluginId: "tastytrade", key: "clientSecret", label: "Client secret", secret: true, perUser: false },
         { kind: "plugin", pluginId: "tastytrade", key: "region", label: "Region", secret: false, perUser: false },
       ],
@@ -115,7 +115,7 @@ describe("the fixed items", () => {
     );
   });
 
-  it("let an Admin's assistant propose only Shared AI and the Market data order of the Server items (#223)", () => {
+  it("let an Admin's assistant propose only Shared AI, the Market data order and switching a Plugin of the Server items (#223, #225)", () => {
     const proposable = FIXED_SETTINGS_ITEMS.filter((i) => i.group === "server").flatMap((i) =>
       i.settings.filter((s) => "proposable" in s && s.proposable).map((s) => `${i.id}:${s.kind === "core" ? s.name : s.kind === "market-data-order" ? s.dataKind : s.kind}`)
     );
@@ -123,9 +123,10 @@ describe("the fixed items", () => {
     // Never a secret, nor a Personal item's Setting (a Personal item is the User's own already).
     const all = FIXED_SETTINGS_ITEMS.flatMap((i) => i.settings.map((s) => ({ i, s })));
     for (const { i, s } of all) if ("proposable" in s && s.proposable) expect(i.group === "server" && !s.secret, i.id).toBe(true);
-    // A Plugin's server item proposes nothing.
+    // A Plugin's server item proposes switching it on or off (#225), none of its own Settings.
     const items = settingsCatalogue({ admin: true, plugins: [tastytrade] });
-    expect(items.find((i) => i.id === "plugins/tastytrade")?.settings.some((s) => "proposable" in s)).toBe(false);
+    const pluginItem = items.find((i) => i.id === "plugins/tastytrade");
+    expect(pluginItem?.settings.filter((s) => "proposable" in s && s.proposable).map((s) => s.kind)).toEqual(["plugin-enabled"]);
   });
 
   it("names the board's two groups Personal and Server", () => {

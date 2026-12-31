@@ -36,9 +36,11 @@
 // - Users: about Users and Admin roles (refusedTopics), refused whatever the change.
 // - Shared AI: proposable. It lends the server's LLM Provider to Users without their own; it trades
 //   nothing, touches no sign-in, and no secret is sent anywhere new.
-// - A Plugin's item (`plugins/<id>`): its own server Settings are not proposable, since the core
-//   can't tell what a Plugin's Setting does (a URL may say where its secret is sent); switching it
-//   on or off is #225's.
+// - A Plugin's item (`plugins/<id>`): switching it on or off is proposable (#225). Switching one on
+//   gives it no trading power by itself: an order still needs a Linked Portfolio, the Trading
+//   Switch and the User's confirmation, and a Plugin placing its own needs a Trade Grant, which
+//   switching it on never gives (ADR-0030). Its own server Settings are not proposable, since the
+//   core can't tell what a Plugin's Setting does (a URL may say where its secret is sent).
 
 export const SETTINGS_PATH = "/settings";
 
@@ -59,6 +61,10 @@ export const ORDER_ENVIRONMENT_SANDBOX = "sandbox";
 /** A Trade Grant's value, as the AI assistant reads and proposes it. */
 export const TRADE_GRANT_GIVEN = "given";
 export const TRADE_GRANT_NOT_GIVEN = "not given";
+
+/** A Plugin's switch, as the AI assistant reads and proposes it (#225). */
+export const PLUGIN_SWITCHED_ON = "on";
+export const PLUGIN_SWITCHED_OFF = "off";
 
 /** @param {string} topic @param {readonly string[]} onlyTo */
 const refused = (topic, onlyTo) => Object.freeze({ topic, onlyTo: Object.freeze([...onlyTo]) });
@@ -248,7 +254,7 @@ export function pluginSettingsItem(plugin) {
     group: "server",
     href: settingsItemHref(id),
     settings: Object.freeze([
-      Object.freeze({ kind: "plugin-enabled", pluginId: plugin.id, secret: false }),
+      Object.freeze({ kind: "plugin-enabled", pluginId: plugin.id, secret: false, proposable: true }),
       ...pluginSettings(
         plugin,
         plugin.settings.filter((s) => !s.perUser)

@@ -20,6 +20,8 @@
 import {
   SETTINGS_GROUPS,
   settingsItemNamed,
+  PLUGIN_SWITCHED_OFF,
+  PLUGIN_SWITCHED_ON,
   TRADE_GRANT_GIVEN,
   TRADE_GRANT_NOT_GIVEN,
   type CatalogueSetting, type SettingsCatalogueItem } from "@crimsoncowlabs/el-dorado-settings-catalogue";
@@ -250,7 +252,7 @@ function readSetting(
       const plugin = pluginOf(setting.pluginId);
       if (!plugin) return [];
       const { enabled, source } = resolvePluginEnabled(plugin.id, plugin.enabledByDefault);
-      return [{ ...sourced("enabled", source, pluginSettingEnvVar(plugin.id, "enabled")), label: "Switched on", value: enabled ? "on" : "off" }];
+      return [{ ...sourced("enabled", source, pluginSettingEnvVar(plugin.id, "enabled")), label: "Switched on", value: enabled ? PLUGIN_SWITCHED_ON : PLUGIN_SWITCHED_OFF }];
     }
     case "trade-grant":
       // Each User's own, with no env var.

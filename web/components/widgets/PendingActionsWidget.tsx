@@ -145,10 +145,24 @@ type SettingPayload = {
   choices?: string[];
   /** A Server Setting (#223): the server's, so confirming it changes it for every User. */
   server?: true;
+  /** Switching a Broker Plugin off (#225): the User's own Linked Portfolios at it, which freeze at their last sync. */
+  freezes?: Array<{ id: number; name: string; accountName: string }>;
 };
 
 /** What a Server Setting's card says of whose it is (#223). */
 export const SERVER_SETTING_NOTE = "Server: changes it for every User";
+
+/** What switching a Broker Plugin off's card says of everyone else's Linked Portfolios (#225), naming none. */
+export const OTHERS_FREEZE_NOTE = "Linked Portfolios of other Users at it freeze too.";
+
+/** What switching a Broker Plugin off freezes (#225), as the card says it. */
+function freezesNote(freezes: NonNullable<SettingPayload["freezes"]>): string {
+  const yours =
+    freezes.length === 0
+      ? "None of your Linked Portfolios are at it."
+      : `Freezes at their last sync, taking no orders while it is off: ${freezes.map((p) => `${p.name} (${p.accountName})`).join(", ")}.`;
+  return `${yours} ${OTHERS_FREEZE_NOTE}`;
+}
 
 /**
  * A SET_SETTING Pending Action (#222): an AI-proposed change to one of the User's own Settings, or
@@ -204,6 +218,11 @@ export function SettingProposalCard({ pa }: { pa: SettingPendingAction }) {
           <input className="w-40" aria-label={`New ${p.label}`} value={value} onChange={(e) => setValue(e.target.value)} />
         )}
       </div>
+      {p.freezes && (
+        <div className="amber text-[11px]" data-testid="setting-proposal-freezes">
+          {freezesNote(p.freezes)}
+        </div>
+      )}
       <div className="flex gap-2 items-center">
         <button className="term-btn" disabled={busy} onClick={() => confirm.mutate()}>
           CONFIRM

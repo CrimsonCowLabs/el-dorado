@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { readInstalledPackageJson } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
 import {
   getMarketDataSourceOrder,
+  resolvePluginEnabled,
   getSetting,
   getTradeGrant,
   resolveSetting,
@@ -117,6 +118,9 @@ beforeAll(async () => {
     },
   });
   [tastytrade] = loaded;
+  // tastytrade's Broker in the server's own registry, which says which Plugins' switch-off freezes Linked Portfolios (#225).
+  const { brokerRegistry } = await import("./plugins/brokers.js");
+  brokerRegistry.register({ pluginId: "tastytrade", enabled: () => true, broker: { name: "tastytrade", limits: {} } as never });
   // Two quote sources in the server's own registry, for the Market data order.
   const { marketDataSourceRegistry } = await import("./plugins/marketDataSources.js");
   for (const pluginId of ["alpha", "beta"]) {
@@ -492,10 +496,147 @@ describe("a SET_SETTING of a Server Setting", () => {
     // A secret, and a Plugin's own server Setting.
     expect(await propose(ANN, { item: "finnhub", value: "fh-typed-in-chat" })).toMatchObject({ ok: false, refused: true, error: expect.stringMatching(/is a secret/) });
     expect(await propose(ANN, { item: "plugins/newsfeed", setting: "feed_url", value: "https://elsewhere.example" })).toMatchObject({ ok: false, error: expect.stringMatching(/can't propose a change to/) });
-    // Switching a Plugin on or off is #225's.
-    expect(await propose(ANN, { item: "plugins/newsfeed", setting: "enabled", value: "off" })).toMatchObject({ ok: false, error: expect.stringMatching(/Switching a Plugin on or off can't be proposed yet/) });
     // Users and Admin roles stay refused (see ADR-0030's refused list above).
     expect(await propose(ANN, { item: "users", value: "anything" })).toMatchObject({ ok: false, refused: true });
+  });
+});
+
+// #225: an Admin's assistant switches a Plugin on or off, the server's as on the board, through
+// the board's own save path. Switching one on gives it no Trade Grant (ADR-0030); switching a
+// Broker Plugin off names the proposing User's own Linked Portfolios it freezes, no one else's.
+describe("a SET_SETTING switching a Plugin on or off", () => {
+  const setRole = (id: number, role: string) => db.prepare("UPDATE users SET role = ? WHERE id = ?").run(role, id);
+  const enabled = (plugin: LoadedPlugin) => resolvePluginEnabled(plugin.id, plugin.enabledByDefault).enabled;
+  const payloadOf = (id: number) => JSON.parse((db.prepare("SELECT payload FROM pending_actions WHERE id = ?").get(id) as { payload: string }).payload);
+  /** A Linked Portfolio of `userId`'s at `brokerId`. */
+  function linked(userId: number, name: string, brokerId: string, accountId: string): number {
+    const portfolioId = Number(db.prepare("INSERT INTO portfolios (name, user_id) VALUES (?, ?)").run(name, userId).lastInsertRowid);
+    db.prepare("INSERT INTO portfolio_links (portfolio_id, broker_id, account_id, account_name, user_id) VALUES (?, ?, ?, ?, ?)").run(portfolioId, brokerId, accountId, `Account ${accountId}`, userId);
+    return portfolioId;
+  }
+  afterEach(() => {
+    setRole(ANN.id, "admin");
+    db.prepare("DELETE FROM portfolio_links").run();
+    db.prepare("DELETE FROM portfolios").run();
+  });
+
+  it("switches a Plugin off and on again once an Admin confirms each, as the server's", async () => {
+    const off = await proposed(ANN, { item: "plugins/newsfeed", setting: "enabled", value: "off" });
+    expect(enabled(newsfeed)).toBe(true);
+    expect(payloadOf(off)).toEqual({
+      item: "plugins/newsfeed",
+      itemName: "newsfeed",
+      link: "/settings/plugins/newsfeed",
+      setting: "enabled",
+      label: "Switched on",
+      from: "on",
+      to: "off",
+      choices: ["off"],
+      server: true,
+    });
+    expect(await confirm(off, "off", ANN)).toEqual({ status: 200, body: { item: "plugins/newsfeed", setting: "enabled", from: "on", to: "off" } });
+    expect(enabled(newsfeed)).toBe(false);
+    expect(auditOf(off).map((e) => e.detail.scope)).toEqual(["server", "server"]);
+    expect(auditOf(off)[1].summary).toBe(`confirmed SET_SETTING of a Server item (pending action #${off})`);
+
+    const on = await proposed(ANN, { item: "newsfeed", setting: "Switched on", value: "on" });
+    expect(await confirm(on, "on", ANN)).toMatchObject({ status: 200, body: { from: "off", to: "on" } });
+    expect(enabled(newsfeed)).toBe(true);
+    // Already on: nothing to propose.
+    expect(await propose(ANN, { item: "plugins/newsfeed", setting: "enabled", value: "on" })).toMatchObject({ ok: false, unchanged: true });
+    // Only on or off.
+    expect(await propose(ANN, { item: "plugins/newsfeed", setting: "enabled", value: "maybe" })).toMatchObject({ ok: false, error: expect.stringMatching(/"on" or "off"/) });
+  });
+
+  it("changes nothing when rejected", async () => {
+    const id = await proposed(ANN, { item: "plugins/newsfeed", setting: "enabled", value: "off" });
+    expect((await call("POST", `/api/pending-actions/${id}/reject`, ANN)).status).toBe(200);
+    expect(enabled(newsfeed)).toBe(true);
+    expect(auditOf(id).map((e) => e.summary)).toEqual([
+      `proposed SET_SETTING of a Server item (pending action #${id})`,
+      `rejected SET_SETTING of a Server item (pending action #${id})`,
+    ]);
+  });
+
+  it("never gives a Trade Grant when it switches a Plugin that trades on", async () => {
+    setPluginEnabled("autotrader", false);
+    const grants = () => db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE event_type = 'trade_grant'").get();
+    const grantsBefore = grants();
+    const id = await proposed(ANN, { item: "plugins/autotrader", setting: "enabled", value: "on" });
+    expect(payloadOf(id).freezes).toBeUndefined();
+    expect((await confirm(id, "on", ANN)).status).toBe(200);
+    expect(enabled(autotrader)).toBe(true);
+    expect(getTradeGrant(ANN.id, "autotrader")).toBe(false);
+    expect(getTradeGrant(BEA.id, "autotrader")).toBe(false);
+    expect(grants()).toEqual(grantsBefore);
+  });
+
+  it("is refused for a non-Admin at propose and at confirm, as on the board, and for an Admin demoted since", async () => {
+    const refused = await propose(BEA, { item: "plugins/newsfeed", setting: "enabled", value: "off" });
+    expect(refused).toMatchObject({ ok: false, adminOnly: true, error: expect.stringMatching(/only an Admin can change it\. Tell the User to ask an Admin/) });
+    if (refused.ok) throw new Error("proposed");
+    expect(refused.help?.[0]).toMatchObject({ id: "plugins/newsfeed" });
+
+    const forged = Number(
+      db
+        .prepare("INSERT INTO pending_actions (user_id, portfolio_id, operation, payload) VALUES (2, NULL, 'SET_SETTING', ?)")
+        .run(JSON.stringify({ item: "plugins/newsfeed", setting: "enabled", to: "off" })).lastInsertRowid
+    );
+    expect(await confirm(forged, "off", BEA)).toMatchObject({ status: 409, body: { error: "newsfeed is the server's: only an Admin can change it." } });
+    expect(enabled(newsfeed)).toBe(true);
+
+    const id = await proposed(ANN, { item: "plugins/newsfeed", setting: "enabled", value: "off" });
+    setRole(ANN.id, "user");
+    expect((await confirm(id, "off", ANN)).status).toBe(409);
+    expect(enabled(newsfeed)).toBe(true);
+    expect(statusOf(id)).toBe("pending");
+  });
+
+  it("is refused when the Plugin is switched on or off by env, naming the env var", async () => {
+    process.env.ELDORADO_PLUGIN_NEWSFEED_ENABLED = "true";
+    expect(await propose(ANN, { item: "plugins/newsfeed", setting: "enabled", value: "off" })).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/env var ELDORADO_PLUGIN_NEWSFEED_ENABLED/),
+    });
+  });
+
+  it("lists the Admin's own Linked Portfolios that switching a Broker Plugin off freezes, and no one else's", async () => {
+    const annTasty = linked(ANN.id, "Ann tasty", "tastytrade", "ANN-1");
+    linked(ANN.id, "Ann acme", "acme", "ANN-2");
+    linked(BEA.id, "Bea tasty", "tastytrade", "BEA-1");
+    const result = await propose(ANN, { item: "plugins/tastytrade", setting: "enabled", value: "off" });
+    if (!result.ok) throw new Error(result.error);
+    expect(result.proposal.freezes).toEqual([{ id: annTasty, name: "Ann tasty", accountName: "Account ANN-1" }]);
+    expect(JSON.stringify(result)).not.toContain("Bea");
+    // The Pending Actions card reads it from the payload.
+    const [listed] = (await call("GET", "/api/pending-actions", ANN)).body;
+    expect(JSON.parse(listed.payload).freezes).toEqual(result.proposal.freezes);
+    expect((await confirm(result.pendingActionId, "off", ANN)).status).toBe(200);
+    expect(enabled(tastytrade)).toBe(false);
+    // A Plugin that registered no Broker freezes nothing, though one trades and has per-User Settings.
+    for (const plugin of ["newsfeed", "autotrader"]) {
+      const other = await propose(ANN, { item: `plugins/${plugin}`, setting: "enabled", value: "off" });
+      if (!other.ok) throw new Error(other.error);
+      expect(other.proposal.freezes, plugin).toBeUndefined();
+    }
+  });
+
+  it("lists none for an Admin with no Linked Portfolio at the Broker", async () => {
+    linked(BEA.id, "Bea tasty", "tastytrade", "BEA-1");
+    const result = await propose(ANN, { item: "plugins/tastytrade", setting: "enabled", value: "off" });
+    if (!result.ok) throw new Error(result.error);
+    expect(result.proposal.freezes).toEqual([]);
+  });
+
+  it("is confirmed only as proposed, so a switch-on can't be confirmed as a switch-off", async () => {
+    setPluginEnabled("tastytrade", false);
+    const id = await proposed(ANN, { item: "plugins/tastytrade", setting: "enabled", value: "on" });
+    expect(payloadOf(id).choices).toEqual(["on"]);
+    const flipped = await confirm(id, "off", ANN);
+    expect(flipped).toMatchObject({ status: 409, body: { error: expect.stringMatching(/can only be switched on by this proposal/) } });
+    expect(enabled(tastytrade)).toBe(false);
+    expect(statusOf(id)).toBe("pending");
+    expect((await confirm(id, "on", ANN)).status).toBe(200);
   });
 });
 

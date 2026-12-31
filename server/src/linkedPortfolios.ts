@@ -119,6 +119,18 @@ export function listLinkedPortfolios(
   return rows.map((row) => ({ id: row.id, name: row.name, link: viewLink(registry, toLink(row)) }));
 }
 
+/** `userId`'s own Linked Portfolios at the Broker `brokerId` registered, oldest first: the ones
+ * switching its Plugin off freezes for them (#225). No one else's. */
+export function linkedPortfoliosAt(
+  registry: BrokerRegistry,
+  userId: number,
+  brokerId: string
+): Array<{ id: number; name: string; accountName: string }> {
+  return listLinkedPortfolios(registry, [userId])
+    .filter((p) => p.link.brokerId === brokerId)
+    .map((p) => ({ id: p.id, name: p.name, accountName: p.link.accountName }));
+}
+
 /**
  * Whether a Linked Portfolio's Broker is available (eodgooch/OpenTerminal#198): registered by a Plugin that is
  * switched on. While it isn't, the Linked Portfolio is frozen at its last sync and takes no
