@@ -56,9 +56,12 @@ export const INTERVAL_WINDOW: Record<BarInterval, ChartWindow> = {
  * What the chart shows, once the User has moved it off a preset's span. `range` is a span
  * of bar times (UTC epoch seconds) left as it was. `latest` follows the newest bar, keeping
  * `bars` bars in view: what a chart scrolled to the right edge is saved as, so a reload a
- * day later shows today's bars rather than yesterday's span.
+ * day later shows today's bars rather than yesterday's span. Or it follows the newest bar from
+ * the bar time `from`: what a Bar Interval pick reaching the last bar is saved as (#184), since
+ * how many of the new interval's bars that is isn't known until they load; once they are shown
+ * it is saved as `bars` again.
  */
-export type ChartView = { range: { from: number; to: number } } | { latest: { bars: number } };
+export type ChartView = { range: { from: number; to: number } } | { latest: { bars: number } } | { latest: { from: number } };
 
 /** The line widths an Indicator's line can be drawn at. */
 export const INDICATOR_WIDTHS = [1, 2, 3, 4] as const;
@@ -166,6 +169,7 @@ function readView(raw: unknown): ChartView | null {
     return { range: { from: raw.range.from, to: raw.range.to } };
   }
   if (isObject(raw.latest) && finite(raw.latest.bars) && raw.latest.bars > 0) return { latest: { bars: raw.latest.bars } };
+  if (isObject(raw.latest) && finite(raw.latest.from)) return { latest: { from: raw.latest.from } };
   return null;
 }
 

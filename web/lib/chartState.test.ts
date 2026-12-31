@@ -56,6 +56,7 @@ describe("readChartState", () => {
 
     expect(readChartState(JSON.parse(JSON.stringify(state)))).toEqual(state);
     expect(readChartState({ ...state, view: { latest: { bars: 80 } } }).view).toEqual({ latest: { bars: 80 } });
+    expect(readChartState({ ...state, view: { latest: { from: 1_700_000_000 } } }).view).toEqual({ latest: { from: 1_700_000_000 } });
   });
 
   it("drops what it doesn't know, field by field", () => {

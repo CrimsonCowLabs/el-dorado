@@ -414,6 +414,24 @@ describe("ChartWidget room ahead of the last bar", () => {
     expect(saved()).toMatchObject({ view: { latest: { bars: 50 } } });
   });
 
+  it("saves a Bar Interval pick reaching the last bar as following it at once, so a reload before the view's save keeps the room (#184)", async () => {
+    show({ window: "6M", indicators: [ichimoku] });
+    await waitFor(() => expect(fake.state.setRanges.at(-1)).toEqual(WITH_CLOUD));
+    fireEvent.click(screen.getByRole("button", { name: "1h" }));
+    // Saved by the pick itself, before its new bars are shown and the view's 500ms save runs.
+    expect(saved()).toMatchObject({ interval: "1h", view: { latest: { from: served[200].time } } });
+
+    // A reload at once: the chart opens again from the Workspace the pick saved.
+    const state = saved();
+    cleanup();
+    fake.state.range = null;
+    fake.state.setRanges = [];
+    show(state);
+    await waitFor(() => expect(fake.state.setRanges.at(-1)).toEqual(WITH_CLOUD));
+    // Then saved as the bars it shows, without the room (#177).
+    await waitFor(() => expect(saved()).toMatchObject({ view: { latest: { bars: 50 } } }));
+  });
+
   it("restores a saved view following the last bar as it was when no Indicator draws ahead (#183)", async () => {
     show({ window: "6M", view: { latest: { bars: 30 } }, indicators: [{ id: "sar", indicator: "psar", params: {}, styles: {} }] });
     await waitFor(() => expect(calculations.length).toBeGreaterThan(0));

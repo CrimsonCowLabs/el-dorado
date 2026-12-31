@@ -116,6 +116,15 @@ export function spanOf(range: LogicalRange, times: readonly number[]): ChartView
   return from < to ? { range: { from, to } } : null;
 }
 
+/** The view a Bar Interval pick keeps, as bar times since the new interval's bars are others:
+ * one reaching the newest bar follows it from its first bar's time (#184), any other is its
+ * span (spanOf). */
+export function pickedViewOf(range: LogicalRange, times: readonly number[]): ChartView | null {
+  if (times.length === 0) return null;
+  if (!atLatest(range, times.length)) return spanOf(range, times);
+  return { latest: { from: times[Math.min(times.length - 1, Math.max(0, Math.round(range.from)))] } };
+}
+
 /** The fewest bars a restored view shows: a span kept from a shorter Bar Interval (a day of
  * 5m bars, picked over to 1D) would otherwise show one bar across the whole chart. */
 export const MIN_VISIBLE_BARS = 10;
@@ -125,13 +134,21 @@ export const MIN_VISIBLE_BARS = 10;
  * load (needsOlderFor). */
 export function rangeOf(view: ChartView, times: readonly number[]): LogicalRange | null {
   if (times.length === 0) return null;
-  if ("latest" in view) {
-    const to = times.length - 1 + 0.5;
-    return { from: to - Math.max(MIN_VISIBLE_BARS, view.latest.bars), to };
+  const newest = times.length - 1 + 0.5;
+  const from = startOf(view);
+  if (from === null) {
+    const bars = "latest" in view && "bars" in view.latest ? view.latest.bars : 0;
+    return { from: newest - Math.max(MIN_VISIBLE_BARS, bars), to: newest };
   }
-  const first = Math.min(lowerBound(times, view.range.from), times.length - 1);
-  const to = Math.max(first, lowerBound(times, view.range.to + 1) - 1) + 0.5;
+  const first = Math.min(lowerBound(times, from), times.length - 1);
+  const to = "range" in view ? Math.max(first, lowerBound(times, view.range.to + 1) - 1) + 0.5 : newest;
   return { from: Math.min(first - 0.5, to - MIN_VISIBLE_BARS), to };
+}
+
+/** The bar time a saved view starts at: null for one following the newest bar by a count of bars. */
+function startOf(view: ChartView): number | null {
+  if ("range" in view) return view.range.from;
+  return "from" in view.latest ? view.latest.from : null;
 }
 
 /** A Chart Window's own span, its zoom preset: every bar of the window. */
@@ -156,7 +173,8 @@ export function withoutRoomAhead(range: LogicalRange, count: number): LogicalRan
 
 /** Whether a saved view reaches back before the first drawn bar, so older bars must load to show it. */
 export function needsOlderFor(view: ChartView, times: readonly number[]): boolean {
-  return "range" in view && times.length > 0 && view.range.from < times[0];
+  const from = startOf(view);
+  return from !== null && times.length > 0 && from < times[0];
 }
 
 /** Whether a visible span is near enough the first drawn bar to load older ones. */

@@ -6,6 +6,7 @@ import {
   needsOlderFor,
   NO_OLDER_BARS,
   oldestLoaded,
+  pickedViewOf,
   presetRange,
   rangeOf,
   servedIntervalLabel,
@@ -108,6 +109,22 @@ describe("saved views", () => {
     expect(needsOlderFor({ range: { from: 900, to: 1030 } }, t)).toBe(true);
     expect(needsOlderFor({ range: { from: 1000, to: 1030 } }, t)).toBe(false);
     expect(needsOlderFor({ latest: { bars: 20 } }, t)).toBe(false);
+  });
+
+  it("keeps a Bar Interval pick reaching the newest bar as following it from its first bar's time (#184)", () => {
+    const view = pickedViewOf({ from: 60, to: 99.5 }, t);
+
+    expect(view).toEqual({ latest: { from: 1060 } });
+    // Over the new interval's bars: from that time to their newest bar, however many there are.
+    expect(rangeOf(view!, times(bars(1000, 150)))).toEqual({ from: 59.5, to: 149.5 });
+    expect(rangeOf({ latest: { from: 1095 } }, t)).toEqual({ from: 89.5, to: 99.5 });
+    expect(needsOlderFor({ latest: { from: 900 } }, t)).toBe(true);
+    expect(needsOlderFor(view!, t)).toBe(false);
+  });
+
+  it("keeps a Bar Interval pick stopping short of the newest bar as its span of bar times", () => {
+    expect(pickedViewOf({ from: 10, to: 30 }, t)).toEqual({ range: { from: 1010, to: 1030 } });
+    expect(pickedViewOf({ from: 10, to: 30 }, [])).toBeNull();
   });
 
   it("zooms a preset to its window's bars", () => {
