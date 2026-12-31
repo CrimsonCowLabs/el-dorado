@@ -8,7 +8,9 @@
 // The URL is user input the server requests, on a self-hosted server whose Users often point it
 // at their own LAN (Home Assistant, n8n): so private and loopback addresses are allowed, and only
 // link-local ones (169.254.0.0/16, where cloud metadata answers, and fe80::/10) and unspecified
-// ones are refused, checked on every address the host resolves to. Only http(s); redirects are
+// ones are refused, checked on every address the host resolves to. (fetch looks the host up
+// again, so a DNS server that answers differently the second time is not stopped: the check is
+// against mistakes and plain metadata URLs, not a hostile DNS server.) Only http(s); redirects are
 // never followed; each try has WEBHOOK_TIMEOUT_MS; nothing the receiver answers is kept but its
 // status. There is no signing secret: TradingView signs nothing, so receivers built for it check
 // a passphrase in the body or the URL, which this keeps working (CONTEXT.md, Price Alert). The URL
@@ -92,7 +94,14 @@ export const webhookOf = (webhook: AlertWebhook): AlertWebhook => ({ url: webhoo
 
 /** Whether an address is one a webhook never goes to: link-local (cloud metadata) or unspecified. */
 export function blockedAddress(address: string): boolean {
-  const ip = address.toLowerCase().replace(/^::ffff:/, "");
+  let ip = address.toLowerCase().replace(/^\[|\]$/g, "");
+  // An IPv4-mapped IPv6 address is the IPv4 one, written either way: ::ffff:169.254.169.254, or
+  // ::ffff:a9fe:a9fe as a URL writes it.
+  const mapped = /^(?:0{0,4}:){0,5}:?ffff:(.+)$/.exec(ip)?.[1] ?? (ip.startsWith("::ffff:") ? ip.slice(7) : null);
+  if (mapped !== null) {
+    const hex = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(mapped);
+    ip = hex ? [parseInt(hex[1], 16) >> 8, parseInt(hex[1], 16) & 255, parseInt(hex[2], 16) >> 8, parseInt(hex[2], 16) & 255].join(".") : mapped;
+  }
   if (isIP(ip) === 4) {
     const [a, b] = ip.split(".").map(Number);
     return a === 0 || (a === 169 && b === 254);

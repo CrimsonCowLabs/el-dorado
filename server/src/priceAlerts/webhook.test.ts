@@ -81,7 +81,7 @@ describe("what a webhook may be", () => {
   });
 
   it("refuses other schemes, credentials, link-local and unspecified addresses, and a body too long", () => {
-    for (const url of ["ftp://x.example/", "javascript:alert(1)", "not a url", "", "http://a:b@x.example/", "http://169.254.169.254/", "http://[fe80::1]/", "http://0.0.0.0/"]) {
+    for (const url of ["ftp://x.example/", "javascript:alert(1)", "not a url", "", "http://a:b@x.example/", "http://169.254.169.254/", "http://[fe80::1]/", "http://0.0.0.0/", "http://[::ffff:169.254.169.254]/"]) {
       expect(webhookProblem({ url, body: "" })).not.toBeNull();
     }
     expect(webhookProblem({ url: "https://x.example/", body: "x".repeat(4001) })).toMatch(/4000/);
@@ -89,8 +89,8 @@ describe("what a webhook may be", () => {
   });
 
   it("knows the blocked addresses, IPv4-mapped ones too", () => {
-    expect(["169.254.169.254", "::ffff:169.254.169.254", "fe80::1", "0.0.0.0", "::"].every(blockedAddress)).toBe(true);
-    expect(["127.0.0.1", "10.0.0.1", "192.168.1.1", "::1", "8.8.8.8"].some(blockedAddress)).toBe(false);
+    expect(["169.254.169.254", "::ffff:169.254.169.254", "::ffff:a9fe:a9fe", "0:0:0:0:0:ffff:a9fe:a9fe", "fe80::1", "0.0.0.0", "::"].every(blockedAddress)).toBe(true);
+    expect(["127.0.0.1", "10.0.0.1", "192.168.1.1", "::1", "8.8.8.8", "::ffff:c0a8:114", "::ffff:192.168.1.20"].some(blockedAddress)).toBe(false);
   });
 });
 
