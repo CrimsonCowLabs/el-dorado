@@ -6,7 +6,7 @@
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 import { apiGet } from "../../lib/api";
-import { brokerLines, goneOrders, type BrokerLine, type ChartPosition } from "../../lib/chartBrokerLines";
+import { brokerLines, goneOrders, openPositionIn, type BrokerLine, type ChartPosition } from "../../lib/chartBrokerLines";
 import { positionsQuery, type Portfolio } from "../../lib/linkedPortfolio";
 import { openOrdersQuery, type OpenOrder } from "../../lib/openOrders";
 import { useLivePrice } from "../../lib/useLivePrice";
@@ -40,7 +40,12 @@ export function useBrokerLines(symbol: string, offered: boolean, on: boolean): B
   // are fetched again now, so the position line follows without waiting for their own refetch.
   const seenRef = useRef(new Map<number, readonly OpenOrder[]>());
   const orderLists = orders.map((q) => q.data?.orders);
+  // Every render, as the lists come in; while the lines are off there is nothing to compare.
   useEffect(() => {
+    if (!drawing) {
+      seenRef.current.clear();
+      return;
+    }
     linked.forEach((p, i) => {
       const now = orderLists[i];
       if (!now) return;
@@ -49,7 +54,7 @@ export function useBrokerLines(symbol: string, offered: boolean, on: boolean): B
     });
   });
 
-  const held = drawing && positions.some((q) => Array.isArray(q.data) && q.data.some((x) => x.instrumentType === "EQUITY" && x.quantity !== 0 && x.symbol.toUpperCase() === symbol.toUpperCase()));
+  const held = drawing && positions.some((q) => Array.isArray(q.data) && !!openPositionIn(symbol, q.data));
   const { data: quote } = useLivePrice(symbol, held);
   const price = quote?.price ?? null;
 
@@ -62,10 +67,8 @@ export function useBrokerLines(symbol: string, offered: boolean, on: boolean): B
       )
     : [];
   // The same lines as last time are the same array, so the chart draws them again only on a change.
-  const lastRef = useRef<{ text: string; lines: BrokerLine[] }>({ text: "[]", lines: [] });
   const text = JSON.stringify(built);
-  if (text !== lastRef.current.text) lastRef.current = { text, lines: built };
-  const lines = lastRef.current.lines;
+  const lines = useMemo(() => JSON.parse(text) as BrokerLine[], [text]);
   const failed = drawing ? [...orders, ...positions].find((q) => q.error) : undefined;
   return { linked: linked.length > 0, lines, error: failed?.error ? (failed.error as Error).message : null };
 }

@@ -22,7 +22,6 @@ import {
 import LinkAccountForm from "./LinkAccountForm";
 import TransactionsTable, { type Tx } from "./TransactionsTable";
 
-
 // A Portfolio's `link` (ADR-0011, eodgooch/OpenTerminal#196) is set when it is a Linked Portfolio: its Positions and
 // balances come from its Broker, and its Transactions can't be added, edited or deleted here.
 // A single-leg holding (issue eodgooch/OpenTerminal#52 keeps these keyed by symbol, or by

@@ -95,6 +95,11 @@ export function orderLines(symbol: string, portfolio: PortfolioLines["portfolio"
   return lines;
 }
 
+/** A Linked Portfolio's open equity Position in `symbol`, if it holds one. */
+export function openPositionIn(symbol: string, positions: readonly ChartPosition[]): ChartPosition | undefined {
+  return positions.find((p) => p.instrumentType === "EQUITY" && sameSymbol(p.symbol, symbol) && p.quantity !== 0);
+}
+
 /** How a P&L reads: its sign always, a loss with the minus sign (U+2212). */
 export function signedAmount(n: number): string {
   return `${n < 0 ? "\u2212" : "+"}${fmt(Math.abs(n))}`;
@@ -111,7 +116,7 @@ export function positionLine(
   positions: readonly ChartPosition[],
   price: number | null
 ): BrokerLine | null {
-  const position = positions.find((p) => p.instrumentType === "EQUITY" && sameSymbol(p.symbol, symbol) && p.quantity !== 0);
+  const position = openPositionIn(symbol, positions);
   if (!position || position.avgCost == null || !Number.isFinite(position.avgCost) || position.avgCost <= 0) return null;
   const at = price ?? position.markPrice ?? null;
   const pnl = at === null || !Number.isFinite(at) ? null : (at - position.avgCost) * position.quantity * (position.multiplier ?? 1);
