@@ -655,10 +655,9 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // included, and calculates each copy; only the drawn bars' values are drawn. VWAP is anchored
   // to the Chart Window's own first bar.
   const specs = useMemo(() => indicatorSpecs(copies), [copies]);
-  const wantedBars = useMemo(
-    () => calculationBars(bars.hidden, drawn, liveBar && liveBar.drawn === drawn ? liveBar.bar : null),
-    [bars.hidden, drawn, liveBar]
-  );
+  // The live bar, while it belongs to the bars drawn.
+  const liveLast = liveBar && liveBar.drawn === drawn ? liveBar.bar : null;
+  const wantedBars = useMemo(() => calculationBars(bars.hidden, drawn, liveLast), [bars.hidden, drawn, liveLast]);
   const anchor = candles?.[0]?.time;
   const specsKey = JSON.stringify(specs);
   const wanted = useMemo(
@@ -1616,7 +1615,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // The top bar's CSV (#206): every drawn bar, scrolled back to or not, the live one as the quote
   // has moved it, the real bars whatever the Chart Type, with the Indicators' values drawn.
   const downloadCsv = () => {
-    const rows = calculationBars([], drawn, liveBar && liveBar.drawn === drawn ? liveBar.bar : null);
+    const rows = calculationBars([], drawn, liveLast);
     if (rows.length === 0) return;
     const blob = new Blob([chartCsv(rows, copies, indicatorValues)], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);

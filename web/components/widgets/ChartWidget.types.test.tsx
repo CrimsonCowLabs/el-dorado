@@ -326,7 +326,23 @@ describe("Heikin Ashi", () => {
     expect(calculations.at(-1)!.bars.map((row) => row[4])).toEqual(aapl.map((c) => c.close));
   });
 
-  it("downloads the real bars and the Indicators' values as CSV from the top bar (#206)", async () => {
+  it("draws the live bar as Heikin Ashi from the bar before, and the real price on the scale", async () => {
+    const view = show({ chartType: "heikinAshi", window: "1D", interval: "5m" });
+    await loaded();
+    live.price = 200;
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <Harness />
+      </QueryClientProvider>
+    );
+    const merged = { ...aapl[49], close: 200, high: 200 };
+    await waitFor(() => expect(priceSeries().updates.at(-1)).toMatchObject({ time: merged.time, close: nextHeikinAshi(ha[48], merged).close }));
+    expect(priceSeries().lines.filter((l) => !l.removed).map((l) => l.options.price)).toEqual([200]);
+  });
+});
+
+describe("the CSV download (#206)", () => {
+  it("downloads the real bars of a Heikin Ashi chart and the Indicators' values from the top bar", async () => {
     const blobs: Blob[] = [];
     const created = vi.spyOn(URL, "createObjectURL").mockImplementation((b) => (blobs.push(b as Blob), "blob:csv"));
     const revoked = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
@@ -354,20 +370,6 @@ describe("Heikin Ashi", () => {
     click.mockRestore();
     created.mockRestore();
     revoked.mockRestore();
-  });
-
-  it("draws the live bar as Heikin Ashi from the bar before, and the real price on the scale", async () => {
-    const view = show({ chartType: "heikinAshi", window: "1D", interval: "5m" });
-    await loaded();
-    live.price = 200;
-    view.rerender(
-      <QueryClientProvider client={client}>
-        <Harness />
-      </QueryClientProvider>
-    );
-    const merged = { ...aapl[49], close: 200, high: 200 };
-    await waitFor(() => expect(priceSeries().updates.at(-1)).toMatchObject({ time: merged.time, close: nextHeikinAshi(ha[48], merged).close }));
-    expect(priceSeries().lines.filter((l) => !l.removed).map((l) => l.options.price)).toEqual([200]);
   });
 });
 

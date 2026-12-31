@@ -69,21 +69,26 @@ export function chartCsv(bars: readonly Candle[], copies: readonly ShownIndicato
   const intraday = hasIntradayBars(bars);
   const columns: { name: string; byTime: ReadonlyMap<number, number> | undefined }[] = [];
   const taken = new Map<string, number>();
-  for (const s of copies) {
-    const v = values?.get(s.copy.id);
-    const label = indicatorLabel(s);
-    for (const o of s.info.outputs) {
-      const base = `${label}: ${o.label}`;
+  for (const shown of copies) {
+    const copyValues = values?.get(shown.copy.id);
+    const label = indicatorLabel(shown);
+    for (const output of shown.info.outputs) {
+      const base = `${label}: ${output.label}`;
       const seen = (taken.get(base) ?? 0) + 1;
       taken.set(base, seen);
-      columns.push({ name: seen === 1 ? base : `${base} (${seen})`, byTime: v && "outputs" in v ? v.outputs[o.key] : undefined });
+      columns.push({
+        name: seen === 1 ? base : `${base} (${seen})`,
+        byTime: copyValues && "outputs" in copyValues ? copyValues.outputs[output.key] : undefined,
+      });
     }
   }
 
   // The rows past the last bar: every copy's times ahead of it, in order.
   const last = bars.at(-1)?.time ?? -Infinity;
   const ahead = new Set<number>();
-  for (const v of values?.values() ?? []) if ("ahead" in v) for (const t of v.ahead) if (t > last) ahead.add(t);
+  for (const copyValues of values?.values() ?? []) {
+    if ("ahead" in copyValues) for (const t of copyValues.ahead) if (t > last) ahead.add(t);
+  }
 
   const head = ["time", "open", "high", "low", "close", "volume", ...columns.map((c) => c.name)];
   const lines = [head.map(csvField).join(",")];
@@ -95,7 +100,8 @@ export function chartCsv(bars: readonly Candle[], copies: readonly ShownIndicato
   return lines.map((l) => `${l}\r\n`).join("");
 }
 
-/** `<symbol>_<Bar Interval>_<New York date>.csv`, the symbol cut to what a file name can hold. */
+/** `<symbol>_<Bar Interval>_<New York date>.csv`, each run of characters in the symbol other than
+ * letters, digits, `.` and `-` made a `-` (BTC/USD, BTC-USD), none at either end (^VIX, VIX). */
 export function chartCsvFileName(symbol: string, interval: string, now: Date): string {
   const name = symbol.replace(/[^A-Za-z0-9.-]+/g, "-").replace(/^-+|-+$/g, "") || "chart";
   return `${name}_${interval}_${etClock(now).date}.csv`;
