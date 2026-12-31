@@ -102,7 +102,6 @@ export type VolumeCandleData = CustomData<Time> & {
   low: number;
   close: number;
   volume?: number;
-  borderColor?: string;
   wickColor?: string;
 };
 
@@ -158,7 +157,8 @@ export class VolumeCandlesSeries implements ICustomSeriesPaneView<Time, VolumeCa
         ctx.fillStyle = row.wickColor || ink;
         const wickTop = Math.round(high * vpr);
         ctx.fillRect(x - Math.floor(wick / 2), wickTop, wick, Math.max(1, Math.round(low * vpr) - wickTop));
-        const width = Math.max(1, Math.round(widths[k] * hpr));
+        // Floored, so rounding never takes a candle past its share of the spacing.
+        const width = Math.max(1, Math.floor(widths[k] * hpr));
         const top = Math.round(Math.min(open, close) * vpr);
         const height = Math.max(1, Math.round(Math.max(open, close) * vpr) - top);
         const left = x - Math.floor(width / 2);

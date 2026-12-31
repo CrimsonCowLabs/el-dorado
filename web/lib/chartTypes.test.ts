@@ -107,8 +107,8 @@ describe("volume candles", () => {
   it("draws each bar's own OHLC with its volume, coloured by its close against its open", () => {
     const bars = [bar(0, 10, 12, 9, 11), { ...bar(1, 11, 12, 8, 9), volume: 0 }];
     expect(priceSeriesData("volumeCandles", bars, false)).toEqual([
-      { time: bars[0].time, open: 10, high: 12, low: 9, close: 11, volume: 1000, color: UP, borderColor: UP, wickColor: UP },
-      { time: bars[1].time, open: 11, high: 12, low: 8, close: 9, volume: 0, color: DOWN, borderColor: DOWN, wickColor: DOWN },
+      { time: bars[0].time, open: 10, high: 12, low: 9, close: 11, volume: 1000, color: UP, wickColor: UP },
+      { time: bars[1].time, open: 11, high: 12, low: 8, close: 9, volume: 0, color: DOWN, wickColor: DOWN },
     ]);
   });
 });
@@ -134,9 +134,12 @@ describe("volumeCandleWidths", () => {
     expect(volumeCandleWidths([1, 1_000_000], 0.5)[0]).toBe(1);
   });
 
-  it("draws a bar with no volume at the standard candle width, as a chart of none (a Spread) is drawn throughout", () => {
-    expect(volumeCandleWidths([0, 500, Number.NaN, undefined, -3], SPACING)).toEqual([standard, max, standard, standard, standard]);
-    expect(volumeCandleWidths([0, 0, 0], SPACING)).toEqual([standard, standard, standard]);
+  it("draws a bar with no volume at the minimum among bars with volume, so it is never wider than one of a single share", () => {
+    expect(volumeCandleWidths([0, 500, Number.NaN, undefined, -3, 1], SPACING)).toEqual([min, max, min, min, min, min]);
+  });
+
+  it("draws every bar at the standard candle width when none in view has volume, as a Spread's", () => {
+    expect(volumeCandleWidths([0, 0, undefined], SPACING)).toEqual([standard, standard, standard]);
   });
 
   it("is relative to the bars given (those in view), so the same bar widens when a bigger one scrolls out", () => {

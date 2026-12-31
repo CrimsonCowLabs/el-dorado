@@ -55,14 +55,16 @@ describe("volume candles' renderer", () => {
   it("widens each body by its volume against the bars in view only, drawing none outside it", () => {
     const bars = [candle(100, 120, 1000), candle(120, 110, 100), candle(110, 130, 200)];
     // 0.9 of the spacing for the most volume, the least at the minimum (0.15 of it), not 0.09.
-    expect(bodies(drawn(bars, 0, 3)).map((r) => r.w)).toEqual([18, 3, 4]);
+    expect(bodies(drawn(bars, 0, 3)).map((r) => r.w)).toEqual([18, 3, 3]);
     // The big bar scrolled out: the one with most volume in view now is drawn widest.
     const inView = bodies(drawn(bars, 1, 3));
     expect(inView.map((r) => r.w)).toEqual([9, 18]);
+    // Never rounded up past 0.9 of a tight spacing: 2.7 pixels is drawn 2.
+    expect(bodies(drawn(bars, 0, 1, 3)).map((r) => r.w)).toEqual([2]);
     expect(inView.map((r) => r.fill)).toEqual(["down", "up"]);
   });
 
-  it("draws a bar with no volume at the standard width", () => {
+  it("draws every bar at the standard width when none in view has volume", () => {
     expect(bodies(drawn([candle(100, 120, 0), candle(100, 120)], 0, 2)).map((r) => r.w)).toEqual([
       20 * VOLUME_CANDLE.standardShare,
       20 * VOLUME_CANDLE.standardShare,

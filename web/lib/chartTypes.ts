@@ -111,8 +111,9 @@ export function priceSeriesData(type: ChartType, drawn: readonly Candle[], dimEx
     case "volumeCandles":
       // Each bar's colours are its own: a custom series has no up and down colours.
       return drawn.map((c) => {
-        const ink = c.close >= c.open ? (isExtended(dimExtended, c) ? DIM_UP : UP) : isExtended(dimExtended, c) ? DIM_DOWN : DOWN;
-        return { ...ohlc(c), volume: c.volume, color: ink, borderColor: ink, wickColor: ink };
+        const ext = isExtended(dimExtended, c);
+        const ink = c.close >= c.open ? (ext ? DIM_UP : UP) : ext ? DIM_DOWN : DOWN;
+        return { ...ohlc(c), volume: c.volume, color: ink, wickColor: ink };
       });
     case "highLow":
       return drawn.map((c) => ({
@@ -142,8 +143,8 @@ function candleColours(datum: PriceSeriesDatum, up: boolean, dim: boolean): Pric
  * A volume candle's width as shares of the bar spacing (#212). lightweight-charts keeps bars evenly
  * spaced, so this isn't a true equivolume chart: each candle stays centred on its bar's place and
  * only its width follows its volume, never more than `maxShare` of the spacing so neighbours never
- * touch, and never less than `minShare` (or a pixel) so a bar of little volume is still seen. A bar
- * with no volume is drawn at `standardShare`, about a plain candle's width.
+ * touch, and never less than `minShare` (or a pixel) so a bar of little volume is still seen. When
+ * no bar in view has volume, they are all drawn at `standardShare`, about a plain candle's width.
  */
 export const VOLUME_CANDLE = { minShare: 0.15, standardShare: 0.6, maxShare: 0.9 } as const;
 
@@ -152,16 +153,18 @@ const hasVolume = (v: number | undefined): v is number => typeof v === "number" 
 /**
  * The widths, in pixels, of volume candles of `volumes` (the bars in view, so the widths are worked
  * out again as the view scrolls or zooms) at `barSpacing` pixels apart: in proportion to the most
- * volume among them, which is drawn at `maxShare` of the spacing. A bar with no volume (0, as a
- * Spread's, or none given or not a number) is drawn at the standard width, so a chart with no volume
- * at all is drawn as plain candles; it doesn't count towards the most volume in view.
+ * volume among them, which is drawn at `maxShare` of the spacing. A bar with no volume (0, or none
+ * given or not a number) is drawn at the minimum, as the least volume there can be, unless no bar
+ * among them has volume (a Spread's are all 0): then every bar is drawn at the standard width, as
+ * plain candles.
  */
 export function volumeCandleWidths(volumes: readonly (number | undefined)[], barSpacing: number): number[] {
   const most = volumes.reduce<number>((m, v) => (hasVolume(v) && v > m ? v : m), 0);
   const max = barSpacing * VOLUME_CANDLE.maxShare;
   const min = barSpacing * VOLUME_CANDLE.minShare;
   return volumes.map((v) => {
-    const width = hasVolume(v) ? Math.max(min, (max * v) / most) : barSpacing * VOLUME_CANDLE.standardShare;
+    if (most === 0) return Math.max(1, barSpacing * VOLUME_CANDLE.standardShare);
+    const width = hasVolume(v) ? Math.max(min, (max * v) / most) : min;
     return Math.max(1, width);
   });
 }
