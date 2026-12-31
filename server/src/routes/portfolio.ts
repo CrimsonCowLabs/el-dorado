@@ -90,6 +90,10 @@ portfolioRouter.get("/values", async (req, res) => {
  * from the Broker, and imports the last 365 days of its fills as Transactions (eodgooch/OpenTerminal#197). A failed
  * import still links: the server's fill importer tries again on its next round. Its Account Type
  * is the one the picker sends, as the user confirmed it (#54), or else the account's own.
+ * With `portfolioId` (Link into, #228) it links the account into that manual Portfolio of the
+ * User's instead, which keeps its id, name, Account Type, Daily Valuations and Transactions (see
+ * linkAccount); `name` and `accountType` aren't taken with it. 404 for a Portfolio that isn't the
+ * User's, 409 for one already linked or with a Pending Action still waiting.
  */
 portfolioRouter.post("/linked", async (req, res) => {
   const parsed = z
@@ -98,6 +102,10 @@ portfolioRouter.post("/linked", async (req, res) => {
       accountId: z.string().min(1),
       name: z.string().min(1).max(64).optional(),
       accountType: accountTypeSchema.optional(),
+      portfolioId: z.number().int().positive().optional(),
+    })
+    .refine((b) => b.portfolioId === undefined || (b.name === undefined && b.accountType === undefined), {
+      message: "a Portfolio linked into keeps its own name and Account Type",
     })
     .safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.message });

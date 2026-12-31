@@ -119,13 +119,14 @@ describe("App Help", () => {
     expect(h.steps).toEqual([
       "If tastytrade isn't offered or lists no account, open [Settings › tastytrade](/settings/brokers/tastytrade), fill in its Settings and press **Save** (**Check** tests them).",
       "Open [Accounts](/accounts) and press **Link account**, or press **LINK ACCOUNT** in a **Portfolio** widget on the [Workspace](/).",
-      "Pick tastytrade and the account, check its **Type**, and press **LINK**.",
+      "Pick tastytrade and the account.",
+      "Under **Link into**, keep **a new Portfolio** and check its **Type**, or pick the Portfolio you kept by hand for the account, then press **LINK**.",
     ]);
     expect(h.note).toBe(
-      "This makes a new Linked Portfolio for the account; a manual Portfolio isn't linked in place. Its orders can then be proposed and placed in El Dorado. With no **Portfolio** widget on the [Workspace](/), **PORTFOLIO** under **Add widget** adds one."
+      "Linking makes a new Linked Portfolio for the account, or links it into the manual Portfolio picked, which keeps its name, **Type**, valuation history and Transactions, so its holdings aren't counted twice; confirm or reject its Pending Actions first. Its orders can then be proposed and placed in El Dorado. With no **Portfolio** widget on the [Workspace](/), **PORTFOLIO** under **Add widget** adds one."
     );
     // With no Broker named, the steps say "the Broker".
-    expect(help({ topic: "link-account", admin: false }).steps.at(-1)).toBe("Pick the Broker and the account, check its **Type**, and press **LINK**.");
+    expect(help({ topic: "link-account", admin: false }).steps.at(-2)).toBe("Pick the Broker and the account.");
   });
 
   it("sets up an LLM Provider, or a Fallback Provider, in the LLM Provider panels' labels (#224)", () => {

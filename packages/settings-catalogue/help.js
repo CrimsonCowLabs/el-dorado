@@ -36,6 +36,8 @@ export const APP_LABELS = Object.freeze({
   LINK_ACCOUNT: "LINK ACCOUNT",
   LINK: "LINK",
   ACCOUNT_TYPE: "Type",
+  LINK_INTO: "Link into",
+  LINK_INTO_NEW: "a new Portfolio",
   BROKER_UNAVAILABLE: "BROKER UNAVAILABLE",
   // The Accounts page (StatementImport.tsx, AccountsList.tsx, LinkAccountPanel.tsx, PositionsImportPanel.tsx).
   // The Accounts page's own Link account, not the Portfolio widget's LINK ACCOUNT (#227).
@@ -106,10 +108,13 @@ export const HELP_TOPICS = Object.freeze(
       steps: [
         { when: "broker-settings", parts: ["If ", BROKER_NAME, " isn't offered or lists no account, open ", BROKER_ITEM, ", fill in its Settings and press ", L("SAVE"), " (", L("CHECK"), " tests them)."] },
         { parts: ["Open ", P("accounts"), " and press ", L("ACCOUNTS_LINK_ACCOUNT"), ", or press ", L("LINK_ACCOUNT"), " in a ", L("PORTFOLIO_WIDGET"), " widget on the ", P("workspace"), "."] },
-        { parts: ["Pick ", BROKER_NAME, " and the account, check its ", L("ACCOUNT_TYPE"), ", and press ", L("LINK"), "."] },
+        { parts: ["Pick ", BROKER_NAME, " and the account."] },
+        { parts: ["Under ", L("LINK_INTO"), ", keep ", L("LINK_INTO_NEW"), " and check its ", L("ACCOUNT_TYPE"), ", or pick the Portfolio you kept by hand for the account, then press ", L("LINK"), "."] },
       ],
       note: [
-        "This makes a new Linked Portfolio for the account; a manual Portfolio isn't linked in place. Its orders can then be proposed and placed in El Dorado. With no ",
+        "Linking makes a new Linked Portfolio for the account, or links it into the manual Portfolio picked, which keeps its name, ",
+        L("ACCOUNT_TYPE"),
+        ", valuation history and Transactions, so its holdings aren't counted twice; confirm or reject its Pending Actions first. Its orders can then be proposed and placed in El Dorado. With no ",
         L("PORTFOLIO_WIDGET"),
         " widget on the ",
         P("workspace"),

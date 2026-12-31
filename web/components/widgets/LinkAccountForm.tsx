@@ -1,10 +1,10 @@
 "use client";
 
 import { APP_LABELS } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiGet, apiPost } from "../../lib/api";
-import { DEFAULT_ACCOUNT_TYPE, type AccountType } from "../../lib/accountTypes";
+import { ACCOUNT_TYPE_LABELS, DEFAULT_ACCOUNT_TYPE, type AccountType } from "../../lib/accountTypes";
 import AccountTypeSelect from "../AccountTypeSelect";
 import {
   linkableBrokers,
@@ -18,13 +18,21 @@ import {
  * eodgooch/OpenTerminal#196). Only Brokers whose Plugin is switched on are offered, and an account that is already
  * linked can't be picked again. The Linked Portfolio's Account Type (ADR-0019, #54) starts as the
  * one the Broker reports for the account, else a guess from its label, for the user to confirm
- * or change. `onLinked` gets the new Linked Portfolio.
+ * or change.
+ *
+ * Link into (#228) links it into one of the User's manual Portfolios instead of a new one: that
+ * Portfolio keeps its name, Account Type, Daily Valuations and Transactions (the server's
+ * linkAccount), so no Type is picked, and the form says when the Broker's differs. `onLinked`
+ * gets the Linked Portfolio, new or linked into.
  */
 export default function LinkAccountForm({ onLinked }: { onLinked: (portfolio: Portfolio) => void }) {
+  const qc = useQueryClient();
   const [brokerId, setBrokerId] = useState("");
   const [accountId, setAccountId] = useState("");
   // The type the user picked for the account picked, or null to take the account's own.
   const [chosenType, setChosenType] = useState<AccountType | null>(null);
+  // The id of the manual Portfolio to link into, or "" for a new Portfolio.
+  const [intoId, setIntoId] = useState("");
 
   const { data: brokers = [] } = useQuery({
     queryKey: ["brokers"],
@@ -38,6 +46,10 @@ export default function LinkAccountForm({ onLinked }: { onLinked: (portfolio: Po
     queryFn: () => apiGet<BrokerAccountOption[]>(`/api/brokers/${encodeURIComponent(broker)}/accounts`),
     enabled: !!broker,
   });
+  // The same query as the Portfolio widget's and the Accounts page's list, so linking refreshes it.
+  const { data: portfolios = [] } = useQuery({ queryKey: ["portfolios"], queryFn: () => apiGet<Portfolio[]>("/api/portfolios") });
+  const manual = portfolios.filter((p) => p.link === null);
+  const into = manual.find((p) => String(p.id) === intoId) ?? null;
   const accounts = accountsQuery.data ?? [];
   const unlinked = accounts.filter((a) => a.linkedPortfolioId === null);
   const account = accountId && unlinked.some((a) => a.id === accountId) ? accountId : unlinked[0]?.id ?? "";
@@ -45,10 +57,17 @@ export default function LinkAccountForm({ onLinked }: { onLinked: (portfolio: Po
   const accountType = chosenType ?? picked?.accountType ?? DEFAULT_ACCOUNT_TYPE;
 
   const link = useMutation({
-    mutationFn: () => apiPost<Portfolio>("/api/portfolios/linked", { brokerId: broker, accountId: account, accountType }),
+    mutationFn: () =>
+      apiPost<Portfolio>(
+        "/api/portfolios/linked",
+        into ? { brokerId: broker, accountId: account, portfolioId: into.id } : { brokerId: broker, accountId: account, accountType }
+      ),
     onSuccess: (portfolio) => {
       setAccountId("");
       setChosenType(null);
+      setIntoId("");
+      // A Portfolio linked into has its Broker's Positions, cash and fills now, wherever it is shown.
+      for (const key of ["positions", "transactions", "balances"]) qc.invalidateQueries({ queryKey: [key, portfolio.id] });
       onLinked(portfolio);
     },
   });
@@ -98,10 +117,26 @@ export default function LinkAccountForm({ onLinked }: { onLinked: (portfolio: Po
           </option>
         ))}
       </select>
-      <span className="dim">{APP_LABELS.ACCOUNT_TYPE}</span>
-      <AccountTypeSelect value={accountType} onChange={setChosenType} disabled={!picked} />
-      {picked && chosenType === null && picked.accountTypeSource === "guess" && (
-        <span className="dim" data-testid="account-type-guess">guessed from the account&apos;s name: confirm or change it</span>
+      <span className="dim">{APP_LABELS.LINK_INTO}</span>
+      <select aria-label={APP_LABELS.LINK_INTO} value={into ? String(into.id) : ""} onChange={(e) => setIntoId(e.target.value)}>
+        <option value="">{APP_LABELS.LINK_INTO_NEW}</option>
+        {manual.map((p) => (
+          <option key={p.id} value={String(p.id)}>{p.name}</option>
+        ))}
+      </select>
+      {into ? (
+        <span className="dim" data-testid="link-into-keeps">
+          keeps its name, {ACCOUNT_TYPE_LABELS[into.accountType]}, valuation history and Transactions
+          {picked && picked.accountType !== into.accountType ? ` (the Broker's is ${ACCOUNT_TYPE_LABELS[picked.accountType]})` : ""}
+        </span>
+      ) : (
+        <>
+          <span className="dim">{APP_LABELS.ACCOUNT_TYPE}</span>
+          <AccountTypeSelect value={accountType} onChange={setChosenType} disabled={!picked} />
+          {picked && chosenType === null && picked.accountTypeSource === "guess" && (
+            <span className="dim" data-testid="account-type-guess">guessed from the account&apos;s name: confirm or change it</span>
+          )}
+        </>
       )}
       <button className="term-btn" type="submit" disabled={!account || link.isPending}>
         {APP_LABELS.LINK}

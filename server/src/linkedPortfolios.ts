@@ -338,14 +338,31 @@ export type LinkAccountResult =
   | { ok: true; portfolio: { id: number; name: string; accountType: AccountType; link: PortfolioLink } }
   | { ok: false; status: 404 | 409 | 502; error: string };
 
+/** Why linking into a manual Portfolio with Pending Actions still waiting is refused (#228). */
+function pendingActionsWaiting(name: string, count: number): string {
+  return `${name} has ${count === 1 ? "a Pending Action" : `${count} Pending Actions`} still waiting, which can't be confirmed once it is a Linked Portfolio: confirm or reject ${count === 1 ? "it" : "them"} first`;
+}
+
 /**
- * Makes a new Linked Portfolio for one account at a registered, switched-on Broker, named
- * `name` or else after the Broker and account, and syncs its Positions and balances. Its
- * Account Type is `accountType`, as the user confirmed it in the link picker, or else the
- * account's own (the Broker's, or a guess from its name; ADR-0019, #54). An account links to
- * one Portfolio at most, so one login with several accounts gives one Linked Portfolio per
- * linked account. The Linked Portfolio is `userId`'s (ADR-0021, #61), and its name unique among
- * theirs.
+ * Links one account at a registered, switched-on Broker and syncs its Positions and balances.
+ *
+ * Without `portfolioId`, it makes a new Linked Portfolio, named `name` or else after the Broker
+ * and account. Its Account Type is `accountType`, as the user confirmed it in the link picker, or
+ * else the account's own (the Broker's, or a guess from its name; ADR-0019, #54).
+ *
+ * With `portfolioId`, it links the account into that manual Portfolio of `userId`'s instead (#228),
+ * the reverse of UNLINK: the Portfolio keeps its id, name, Account Type, Daily Valuations and
+ * Transactions (each with its `source` as it was), and from then on its Positions and cash are
+ * its Broker's; its Transactions are read-only while it is linked, and count again beside the
+ * imported fills if it is unlinked. It keeps its own Account Type even where the Broker reports
+ * (or its name suggests) another: the User chose it, and can change it as for any Portfolio.
+ * `name` and `accountType` aren't taken with it. Refused (409) while the Portfolio has a Pending
+ * Action still waiting, since none could be confirmed once it is linked, and when it is already
+ * linked; 404 for a Portfolio that isn't `userId`'s.
+ *
+ * An account links to one Portfolio at most, so one login with several accounts gives one Linked
+ * Portfolio per linked account. The Linked Portfolio is `userId`'s (ADR-0021, #61), and a new
+ * one's name unique among theirs.
  */
 export async function linkAccount(
   registry: BrokerRegistry,
@@ -355,7 +372,8 @@ export async function linkAccount(
     accountId,
     name,
     accountType,
-  }: { userId: number; brokerId: string; accountId: string; name?: string; accountType?: AccountType }
+    portfolioId,
+  }: { userId: number; brokerId: string; accountId: string; name?: string; accountType?: AccountType; portfolioId?: number }
 ): Promise<LinkAccountResult> {
   const broker = registry.get(brokerId, userId);
   if (!broker) return { ok: false, status: 404, error: `no switched-on Broker "${brokerId}"` };
@@ -367,32 +385,45 @@ export async function linkAccount(
   }
   const account = accounts.find((a) => a.id === accountId);
   if (!account) return { ok: false, status: 404, error: `the Broker has no account "${accountId}"` };
-  const portfolioName = name ?? `${broker.name} ${account.name}`;
-  const portfolioType = accountType ?? account.accountType;
 
-  const create = db.transaction(() => {
+  type Linked = { id: number; name: string; accountType: AccountType } | { status: 404 | 409; error: string };
+  const create = db.transaction((): Linked => {
     const taken = db
       .prepare("SELECT portfolio_id FROM portfolio_links WHERE broker_id = ? AND account_id = ?")
       .get(brokerId, account.id);
-    if (taken) return { error: "that account is already linked to a Portfolio" };
-    if (db.prepare("SELECT 1 FROM portfolios WHERE name = ? AND user_id = ?").get(portfolioName, userId)) {
-      return { error: "portfolio name already exists" };
+    if (taken) return { status: 409, error: "that account is already linked to a Portfolio" };
+    let target: { id: number; name: string; accountType: AccountType };
+    if (portfolioId !== undefined) {
+      const row = db.prepare("SELECT id, name, account_type FROM portfolios WHERE id = ? AND user_id = ?").get(portfolioId, userId) as
+        | { id: number; name: string; account_type: AccountType }
+        | undefined;
+      if (!row) return { status: 404, error: "no such Portfolio" };
+      if (linkRow(row.id)) return { status: 409, error: `${row.name} is already a Linked Portfolio` };
+      const { waiting } = db
+        .prepare("SELECT COUNT(*) AS waiting FROM pending_actions WHERE portfolio_id = ? AND status = 'pending'")
+        .get(row.id) as { waiting: number };
+      if (waiting > 0) return { status: 409, error: pendingActionsWaiting(row.name, waiting) };
+      target = { id: row.id, name: row.name, accountType: row.account_type };
+    } else {
+      const portfolioName = name ?? `${broker.name} ${account.name}`;
+      const portfolioType = accountType ?? account.accountType;
+      if (db.prepare("SELECT 1 FROM portfolios WHERE name = ? AND user_id = ?").get(portfolioName, userId)) {
+        return { status: 409, error: "portfolio name already exists" };
+      }
+      const id = Number(
+        db.prepare("INSERT INTO portfolios (name, account_type, user_id) VALUES (?, ?, ?)").run(portfolioName, portfolioType, userId)
+          .lastInsertRowid
+      );
+      target = { id, name: portfolioName, accountType: portfolioType };
     }
-    const id = Number(
-      db.prepare("INSERT INTO portfolios (name, account_type, user_id) VALUES (?, ?, ?)").run(portfolioName, portfolioType, userId)
-        .lastInsertRowid
-    );
     db.prepare(
       "INSERT INTO portfolio_links (portfolio_id, broker_id, account_id, account_name, environment, user_id) VALUES (?, ?, ?, ?, ?, ?)"
-    ).run(id, brokerId, account.id, account.name, account.environment, userId);
-    return { id };
+    ).run(target.id, brokerId, account.id, account.name, account.environment, userId);
+    return target;
   });
-  const created = create();
-  if ("error" in created) return { ok: false, status: 409, error: created.error as string };
+  const linked = create();
+  if ("error" in linked) return { ok: false, status: linked.status, error: linked.error };
 
-  await syncLinkedPortfolio(registry, created.id);
-  return {
-    ok: true,
-    portfolio: { id: created.id, name: portfolioName, accountType: portfolioType, link: getPortfolioLink(created.id) as PortfolioLink },
-  };
+  await syncLinkedPortfolio(registry, linked.id);
+  return { ok: true, portfolio: { ...linked, link: getPortfolioLink(linked.id) as PortfolioLink } };
 }

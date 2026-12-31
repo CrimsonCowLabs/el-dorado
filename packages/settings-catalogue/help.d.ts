@@ -12,6 +12,8 @@ export declare const APP_LABELS: Readonly<{
   LINK_ACCOUNT: string;
   LINK: string;
   ACCOUNT_TYPE: string;
+  LINK_INTO: string;
+  LINK_INTO_NEW: string;
   BROKER_UNAVAILABLE: string;
   ACCOUNTS_LINK_ACCOUNT: string;
   IMPORT_A_STATEMENT: string;

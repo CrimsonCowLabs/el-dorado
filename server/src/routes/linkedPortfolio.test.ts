@@ -194,6 +194,135 @@ describe("linking an account", () => {
   });
 });
 
+describe("linking an account into a manual Portfolio (#228)", () => {
+  /** A manual Portfolio of the User's, holding 200 BE shares entered by hand, with its Cash Balance. */
+  async function handKept(accountType = "roth_ira"): Promise<number> {
+    const made = await call("POST", "/api/portfolios", { name: "Hand kept", accountType });
+    expect(made.status).toBe(201);
+    const id = made.body.id;
+    expect((await call("POST", `/api/portfolios/${id}/transactions`, { ...aTransaction, symbol: "BE", quantity: 200, price: 20 })).status).toBe(201);
+    expect((await call("PATCH", `/api/portfolios/${id}`, { cashBalance: 1000 })).status).toBe(200);
+    return id;
+  }
+  const linkInto = (portfolioId: number, accountId = "M-1") => call("POST", "/api/portfolios/linked", { brokerId: "fake", accountId, portfolioId });
+
+  it("keeps its id, name, Account Type, Daily Valuations and Transactions, and sets its link", async () => {
+    const id = await handKept();
+    const { openDailyValuationStore } = await import("../dailyValuationStore.js");
+    const store = openDailyValuationStore(db);
+    store.save({ portfolioId: id, date: "2026-12-14", value: 5000, cash: 1000, kind: "live", cashApproximate: false, incomplete: false, positions: [] });
+    positions = [{ symbol: "BE", instrumentType: "EQUITY", quantity: 200, averagePrice: 21 }];
+    balances = { cash: 250 };
+
+    // The Broker guesses the margin account taxable; the Portfolio stays a Roth IRA.
+    const res = await linkInto(id);
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ id, name: "Hand kept", accountType: "roth_ira", link: { brokerId: "fake", accountId: "M-1", accountName: "Margin" } });
+    expect((await call("GET", "/api/portfolios")).body.find((p: { id: number }) => p.id === id)).toMatchObject({
+      name: "Hand kept",
+      accountType: "roth_ira",
+      cashBalance: null,
+      link: { accountId: "M-1" },
+    });
+    expect(store.list({ portfolioIds: [id] })).toMatchObject([{ portfolioId: id, date: "2026-12-14", value: 5000 }]);
+    expect((await call("GET", `/api/portfolios/${id}/transactions`)).body).toMatchObject([{ symbol: "BE", quantity: 200, source: "manual" }]);
+    // Its Positions and cash are its Broker's now, not its Transactions' or its Cash Balance.
+    expect((await call("GET", `/api/portfolios/${id}/positions`)).body).toMatchObject([{ symbol: "BE", quantity: 200, avgCost: 21 }]);
+    expect((await call("GET", `/api/portfolios/${id}/balances`)).body).toMatchObject({ cash: 250 });
+    expect((await call("GET", "/api/brokers/fake/accounts")).body.find((a: { id: string }) => a.id === "M-1").linkedPortfolioId).toBe(id);
+    // The fill import ran as for a new link, and IMPORT OLDER HISTORY goes on from it.
+    expect(res.body.link.fillsFrom).not.toBeNull();
+    expect((await call("POST", `/api/portfolios/${id}/fills/import-older`)).status).toBe(200);
+  });
+
+  it("locks its earlier Transactions while it is linked, and folds them with the imported fills after UNLINK", async () => {
+    const id = await handKept();
+    expect((await linkInto(id)).status).toBe(201);
+    const [{ id: handTx }] = (await call("GET", `/api/portfolios/${id}/transactions`)).body;
+    expect((await call("POST", `/api/portfolios/${id}/transactions`, aTransaction)).status).toBe(409);
+    // Editing one goes through a Pending Action, whose confirm is refused.
+    const edit = { ...aTransaction, symbol: "BE", quantity: 2, transaction_id: handTx };
+    const pa = db
+      .prepare("INSERT INTO pending_actions (user_id, portfolio_id, operation, transaction_id, payload) VALUES (1, ?, 'EDIT', ?, ?)")
+      .run(id, handTx, JSON.stringify(edit)).lastInsertRowid;
+    expect((await call("POST", `/api/portfolios/${id}/pending-actions/${pa}/confirm`, edit)).status).toBe(409);
+    expect((await call("DELETE", `/api/portfolios/${id}/transactions/${handTx}`)).status).toBe(409);
+    brokerFill(id, { id: "F-1", order: "O-1", symbol: "BE", side: "BUY", quantity: 100, price: 26, at: "2026-02-01T15:00:00.000Z" });
+
+    expect((await call("DELETE", `/api/portfolios/${id}/link`)).status).toBe(204);
+    expect((await call("GET", `/api/portfolios/${id}/positions`)).body).toMatchObject([{ symbol: "BE", quantity: 300, avgCost: 22 }]);
+    expect((await call("DELETE", `/api/portfolios/${id}/transactions/${handTx}`)).status).toBe(204);
+  });
+
+  it("is refused while the Portfolio has a Pending Action still waiting, but not for a SET_SETTING or a resolved one", async () => {
+    const id = await handKept();
+    db.prepare("INSERT INTO pending_actions (user_id, portfolio_id, operation, payload, status) VALUES (1, ?, 'SET_CASH', '{\"cash\":5}', 'rejected')").run(id);
+    db.prepare("INSERT INTO pending_actions (user_id, portfolio_id, operation, payload) VALUES (1, NULL, 'SET_SETTING', '{}')").run();
+    const waiting = db
+      .prepare("INSERT INTO pending_actions (user_id, portfolio_id, operation, payload) VALUES (1, ?, 'SET_CASH', '{\"cash\":5}')")
+      .run(id).lastInsertRowid;
+
+    const refused = await linkInto(id);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toMatch(/Hand kept has a Pending Action still waiting.*confirm or reject it first/);
+    expect((await call("GET", "/api/portfolios")).body.find((p: { id: number }) => p.id === id).link).toBeNull();
+
+    db.prepare("UPDATE pending_actions SET status = 'rejected' WHERE id = ?").run(waiting);
+    expect((await linkInto(id)).status).toBe(201);
+  });
+
+  it("is refused for a Portfolio already linked, another User's, or one that isn't there", async () => {
+    const linked = await link("M-1");
+    const already = await linkInto(linked, "IRA-1");
+    expect(already.status).toBe(409);
+    expect(already.body.error).toMatch(/already a Linked Portfolio/);
+
+    const now = new Date().toISOString();
+    db.prepare(
+      "INSERT OR IGNORE INTO users (id, username, password_hash, role, created_at, password_changed_at) VALUES (228, 'other-228', 'x', 'user', ?, ?)"
+    ).run(now, now);
+    // Not the User the test acts as (the first admin, id 1).
+    const theirs = Number(db.prepare("INSERT INTO portfolios (name, user_id) VALUES ('Theirs', 228)").run().lastInsertRowid);
+    expect((await linkInto(theirs, "IRA-1")).status).toBe(404);
+    expect(db.prepare("SELECT 1 FROM portfolio_links WHERE portfolio_id = ?").get(theirs)).toBeUndefined();
+    expect((await linkInto(99999, "IRA-1")).status).toBe(404);
+  });
+
+  it("refuses an account already linked elsewhere, and a name or Account Type sent with it", async () => {
+    await link("M-1");
+    const id = await handKept();
+    expect((await linkInto(id, "M-1")).status).toBe(409);
+    expect((await call("POST", "/api/portfolios/linked", { brokerId: "fake", accountId: "IRA-1", portfolioId: id, name: "X" })).status).toBe(400);
+    expect((await call("POST", "/api/portfolios/linked", { brokerId: "fake", accountId: "IRA-1", portfolioId: id, accountType: "taxable" })).status).toBe(400);
+  });
+
+  it("is valued from its Broker's Positions the night after, on the same Portfolio's series", async () => {
+    const id = await handKept();
+    const { openDailyValuationStore } = await import("../dailyValuationStore.js");
+    const { liveDailyValuationDeps } = await import("../dailyValuationLive.js");
+    const { runDailyValuation } = await import("../dailyValuationJob.js");
+    const store = openDailyValuationStore(db);
+    store.save({ portfolioId: id, date: "2026-12-14", value: 5000, cash: 1000, kind: "live", cashApproximate: false, incomplete: false, positions: [] });
+    positions = [{ symbol: "BE", instrumentType: "EQUITY", quantity: 150, averagePrice: 21 }];
+    balances = { cash: 250 };
+    expect((await linkInto(id)).status).toBe(201);
+
+    const deps = {
+      ...liveDailyValuationDeps({ everySymbol: () => [] } as never),
+      portfolioIds: () => [id],
+      refreshDailyCloses: async () => new Map([["BE", 30]]),
+      optionQuotes: async () => () => null,
+      isMutualFund: async () => false,
+      settleExpirations: async () => {},
+    };
+    expect((await runDailyValuation("2026-12-15", deps)).valued).toEqual([id]);
+    expect(store.list({ portfolioIds: [id] })).toMatchObject([
+      { portfolioId: id, date: "2026-12-14", value: 5000 },
+      { portfolioId: id, date: "2026-12-15", value: 150 * 30 + 250, cash: 250 },
+    ]);
+  });
+});
+
 describe("Account Types (ADR-0019, #54)", () => {
   const typeOf = async (id: number) => (await call("GET", "/api/portfolios")).body.find((p: { id: number }) => p.id === id).accountType;
 
