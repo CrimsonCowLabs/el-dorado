@@ -58,7 +58,8 @@ export default function ChartIndicatorsDialog({
   onChange: (id: string, change: IndicatorChange) => void;
   onRemove: (id: string) => void;
   /** Starts a new Price Alert on a copy, drawn over the price (`onPrice`) or in its pane. */
-  onAlert: (id: string, onPrice: boolean) => void;
+  /** Left out where a Price Alert can't be set (a Spread, #210): no Alert button. */
+  onAlert?: (id: string, onPrice: boolean) => void;
   /** Puts a template's Indicators (#208) on the chart, as applied to its own. */
   onApplyTemplate: (next: TemplateContent) => void;
 }) {
@@ -173,7 +174,7 @@ export default function ChartIndicatorsDialog({
                             Edit
                           </button>
                         )}
-                        {shown && (
+                        {shown && onAlert && (
                           <button
                             type="button"
                             className="chart-btn"

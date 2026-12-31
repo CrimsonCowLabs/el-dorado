@@ -15,12 +15,14 @@
 //        `{ indicator, params, output, source? }`, calculated first; each is calculated once.
 //   GET  /api/indicators/:key/values?symbol=AAPL&range=6M[&interval=][&sessions=][&params={}][&source={}]
 //        -> { bars: [...], values: {...} } over the Chart Window's own bars, read on the server
+//        (`symbol` may be a Spread's expression, #210: its bars are worked out from its symbols')
 import express, { Router, type Express } from "express";
 import type { IndicatorBar } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { requireApiKey } from "../auth.js";
 import { priceHistory, windowAt } from "../priceHistory.js";
 import { calculateForSymbol, IndicatorUnavailableError, type ReadHistory } from "../indicators/forSymbol.js";
 import { anchorIndex, IndicatorParamsError, type IndicatorRegistry, type RegisteredIndicator } from "../indicators/registry.js";
+import { SpreadError } from "../spreads.js";
 import { chainCalculator, chainLookback, chainShapeProblem, type IndicatorChainSpec, type IndicatorSourceSpec } from "../indicators/chain.js";
 
 /** The most bars one calculation takes: a chart scrolled back a long way holds a few thousand. */
@@ -152,6 +154,7 @@ export function indicatorsRouter(registry: IndicatorRegistry, readHistory: ReadH
     } catch (err) {
       if (err instanceof IndicatorUnavailableError) return res.status(404).json({ error: err.message });
       if (err instanceof IndicatorParamsError) return res.status(400).json({ error: err.message });
+      if (err instanceof SpreadError) return res.status(400).json({ error: err.message });
       console.error("[indicators]", req.path, message(err));
       res.status(502).json({ error: message(err) });
     }

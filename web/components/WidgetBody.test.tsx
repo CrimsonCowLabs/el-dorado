@@ -69,3 +69,26 @@ describe("WidgetBody for a Plugin's widget", () => {
     expect(html).not.toContain("This add-on is disabled");
   });
 });
+
+// #210: a Spread is a chart's alone; another symbol-aware widget shown one says so.
+registerWidget({
+  type: "test-widget-body-symbol-probe",
+  title: "Symbol probe",
+  menuLabel: "SYMBOL PROBE",
+  component: () => <span>symbol probe running</span>,
+  symbolAware: true,
+  defaultSize: { w: 4, h: 4 },
+});
+
+describe("WidgetBody with a Spread for its symbol", () => {
+  it("says a symbol-aware widget takes a single symbol, rather than running it", () => {
+    const widget: WidgetInstance = { id: "w-sym", type: "test-widget-body-symbol-probe", link: null, symbol: "AAPL / SPY" };
+    const html = renderToStaticMarkup(<WidgetBody widget={widget} disabledPlugins={new Set()} />);
+    expect(html).not.toContain("symbol probe running");
+    expect(html).toContain("AAPL / SPY is a spread");
+    expect(html).toContain("Symbol probe takes a single symbol");
+    // A widget that doesn't show a symbol runs as ever.
+    const other: WidgetInstance = { id: "w-probe", type: "test-widget-body-probe", link: null, symbol: "AAPL / SPY" };
+    expect(renderToStaticMarkup(<WidgetBody widget={other} disabledPlugins={new Set()} />)).toContain("probe for w-probe");
+  });
+});

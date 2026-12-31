@@ -65,6 +65,11 @@ describe("readLinkGroups", () => {
     expect(readLinkGroups([1])).toEqual({});
   });
 
+  it("keeps a Spread a group's charts show (#210)", () => {
+    expect(readLinkGroups({ blue: { symbol: "AAPL / SPY", sync: {} } }).blue?.symbol).toBe("AAPL / SPY");
+    expect(readLinkGroups({ blue: { symbol: "AAPL / SPY; DROP", sync: {} } }).blue?.symbol).toBeUndefined();
+  });
+
   it("keeps a typed Bar Interval the group shares (#207), and drops one that isn't one", () => {
     expect(readLinkGroups({ blue: { interval: "2h", sync: {} } }).blue?.interval).toBe("2h");
     expect(readLinkGroups({ blue: { interval: "120m", sync: {} } }).blue?.interval).toBeUndefined();

@@ -14,3 +14,21 @@ export function normalizeSymbol(raw: string): string | null {
 export function symbolsParam(symbols: string[]): string {
   return symbols.map(encodeURIComponent).join(",");
 }
+
+/** A Spread's normalized expression (#210), as the server writes one: symbols, numbers,
+ * `+ - * /` and brackets, with a space each side of every operator between two sides. */
+const SPREAD_RE = /^(?=.* )[A-Z0-9.\-^=&+*/() ]{3,100}$/;
+
+/**
+ * Whether `symbol` is a Spread's expression (#210) rather than a ticker. The server writes every
+ * Spread with a space (`AAPL / SPY`, `-1 * AAPL`), which no ticker has, so a space says so.
+ */
+export function isSpreadSymbol(symbol: string): boolean {
+  return SPREAD_RE.test(symbol);
+}
+
+/** normalizeSymbol(), or a Spread's expression as the server normalized it (#210) kept as it is:
+ * what a chart can show. */
+export function normalizeChartSymbol(raw: string): string | null {
+  return isSpreadSymbol(raw) ? raw : normalizeSymbol(raw);
+}

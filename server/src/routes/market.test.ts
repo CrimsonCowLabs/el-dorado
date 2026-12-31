@@ -2286,3 +2286,66 @@ describe("getOptionChain with a plugin's Market Data Source", () => {
     expect(asked).not.toHaveBeenCalled();
   });
 });
+
+describe("Spread Charts (#210)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("GET /spread normalizes an expression, and says a plain symbol is one", async () => {
+    const handler = getHandler("/spread");
+    const res = fakeRes();
+    await handler({ query: { expression: "2*aapl-goog" } } as unknown as Request, res, () => {});
+    expect(res.json).toHaveBeenCalledWith({ symbol: "2 * AAPL - GOOG", spread: { expression: "2 * AAPL - GOOG", symbols: ["AAPL", "GOOG"] } });
+    const plain = fakeRes();
+    await handler({ query: { expression: "brk-b" } } as unknown as Request, plain, () => {});
+    expect(plain.json).toHaveBeenCalledWith({ symbol: "BRK-B", spread: null });
+  });
+
+  it("GET /spread answers 400 with why for an expression it can't read", async () => {
+    const res = fakeRes();
+    await getHandler("/spread")({ query: { expression: "AAPL +" } } as unknown as Request, res, () => {});
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith({ error: "The expression ends too soon.", code: "bad_spread" });
+  });
+
+  it("GET /history answers 400 for an expression it can't read", async () => {
+    const res = fakeRes();
+    await getHandler("/history/:symbol")({ params: { symbol: "AAPL + * SPY" }, query: { range: "6M" } } as unknown as Request, res, () => {});
+    expect(res.status).toHaveBeenCalledWith(400);
+    const before = fakeRes();
+    await getHandler("/history/:symbol")(
+      { params: { symbol: "AAPL + * SPY" }, query: { range: "6M", before: "100" } } as unknown as Request,
+      before,
+      () => {}
+    );
+    expect(before.status).toHaveBeenCalledWith(400);
+  });
+
+  it("GET /history answers 404 for a Spread whose symbols share no bar times", async () => {
+    vi.spyOn(priceHistory, "getHistoryWithFreshness").mockResolvedValue({ candles: [], asOf: 0, stale: false });
+    const res = fakeRes();
+    await getHandler("/history/:symbol")({ params: { symbol: "SPRA / SPRB" }, query: { range: "6M" } } as unknown as Request, res, () => {});
+    expect(res.status).toHaveBeenCalledWith(404);
+  });
+
+  it("quotes a Spread from its symbols' prices, and not while one has none", async () => {
+    vi.spyOn(nasdaqModule, "quote").mockImplementation(async (symbol: string) => {
+      if (symbol === "SPRQMISSING") throw new Error("no such symbol");
+      const price = symbol === "SPRQA" ? 30 : 10;
+      return { symbol, price, previousClose: price - 2, pe: 1, time: 100 } as any;
+    });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+    const handler = getHandler("/quotes");
+    const res = fakeRes();
+    await handler(
+      { query: { symbols: "SPRQA / SPRQB,SPRQA,SPRQA - SPRQMISSING", keyed: "1" } } as unknown as Request,
+      res,
+      () => {}
+    );
+    const body = (res.json as any).mock.calls[0][0];
+    expect(Object.keys(body).sort()).toEqual(["SPRQA", "SPRQA / SPRQB"]);
+    expect(body["SPRQA / SPRQB"]).toMatchObject({ symbol: "SPRQA / SPRQB", price: 3, previousClose: 3.5, change: -0.5, source: "spread" });
+  });
+});

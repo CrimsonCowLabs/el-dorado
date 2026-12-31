@@ -19,6 +19,11 @@ function decodeSegment(segment: string): string {
   }
 }
 
+/** A path segment as sent upstream: decoded, with what would end or split it encoded again. */
+function upstreamSegment(segment: string): string {
+  return decodeSegment(segment).replace(/[%/?#]/g, (c) => encodeURIComponent(c));
+}
+
 async function proxy(req: NextRequest, path: string[]): Promise<NextResponse> {
   // The auth API is the web app's own business (lib/webSession.ts, the /auth routes);
   // a browser never reaches it through here, signed in or not.
@@ -40,7 +45,9 @@ async function proxy(req: NextRequest, path: string[]): Promise<NextResponse> {
   }
   if (!signedIn || !sessionId) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
 
-  const url = `${API_URL}/api/${path.join("/")}${req.nextUrl.search}`;
+  // A segment's own "/" (a Spread's expression, AAPL / SPY, #210) stays encoded, so it is one
+  // segment upstream too, however the segment was handed over.
+  const url = `${API_URL}/api/${path.map(upstreamSegment).join("/")}${req.nextUrl.search}`;
   const apiKey = getApiKey();
 
   const headers = new Headers();

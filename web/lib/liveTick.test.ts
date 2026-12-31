@@ -84,6 +84,12 @@ describe("shouldApplyLiveTick", () => {
     expect(shouldApplyLiveTick({ equitySession: "core", range: "1D", lastCandle: coreCandle, price: -5 })).toBe(false);
   });
 
+  it("lets a Spread's price of 0 or less through (#210), but never a non-finite one", () => {
+    expect(shouldApplyLiveTick({ equitySession: "core", range: "1D", lastCandle: coreCandle, price: -5, signed: true })).toBe(true);
+    expect(shouldApplyLiveTick({ equitySession: "core", range: "1D", lastCandle: coreCandle, price: 0, signed: true })).toBe(true);
+    expect(shouldApplyLiveTick({ equitySession: "core", range: "1D", lastCandle: coreCandle, price: NaN, signed: true })).toBe(false);
+  });
+
   // eodgooch/OpenTerminal#216: quotes carry only the regular-market price, so ticking a bar outside `core`
   // with it would show the wrong price as LIVE.
   it.each(["overnight", "early", "late", "closed"] as const)("is false in the %s session", (equitySession) => {

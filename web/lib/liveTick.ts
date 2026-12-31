@@ -54,6 +54,9 @@ export function applyLiveTick(candle: Candle, price: number): Candle {
  * only the regular-market price, so merging one into an extended-hours bar
  * would draw the wrong price and look LIVE. This lifts once quotes carry
  * extended-hours prices.
+ *
+ * A Spread's price (#210) is its symbols' live quotes worked out on the server, given only when
+ * every one has a price; it may be 0 or less (AAPL - MSFT), so `signed` lets it through.
  */
 export function shouldApplyLiveTick(params: {
   /** The equity part of the Market Session now (packages/market-calendar). */
@@ -63,13 +66,15 @@ export function shouldApplyLiveTick(params: {
   interval?: string;
   lastCandle: Candle | null | undefined;
   price: number | null | undefined;
+  /** The chart is a Spread's (#210), whose price may be 0 or less. */
+  signed?: boolean;
 }): boolean {
-  const { equitySession, range, interval, lastCandle, price } = params;
+  const { equitySession, range, interval, lastCandle, price, signed = false } = params;
   if (!ticksLive(range, interval)) return false;
   if (equitySession !== "core") return false;
   if (!lastCandle) return false;
   if (barSession(lastCandle.time) !== "core") return false;
   if (price === null || price === undefined) return false;
-  if (!isFinite(price) || price <= 0) return false;
+  if (!isFinite(price) || (!signed && price <= 0)) return false;
   return true;
 }

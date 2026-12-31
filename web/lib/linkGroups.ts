@@ -11,7 +11,7 @@
 import { isBarIntervalName } from "./barInterval";
 import type { BarInterval } from "./chartState";
 import type { ChartView } from "./chartState";
-import { normalizeSymbol } from "./symbol";
+import { normalizeChartSymbol } from "./symbol";
 
 export const LINK_GROUPS = ["amber", "blue", "green", "violet", "pink"] as const;
 export type LinkGroup = (typeof LINK_GROUPS)[number];
@@ -73,7 +73,8 @@ export function readLinkGroups(raw: unknown): LinkGroups {
         time: typeof sync.time === "boolean" ? sync.time : DEFAULT_LINK_SYNC.time,
       },
     };
-    const symbol = typeof g.symbol === "string" ? normalizeSymbol(g.symbol) : null;
+    // A group's charts may show a Spread (#210).
+    const symbol = typeof g.symbol === "string" ? normalizeChartSymbol(g.symbol) : null;
     if (symbol && group !== ACTIVE_GROUP) state.symbol = symbol;
     // A typed interval (#207) is shared as a picked one is.
     if (isBarIntervalName(g.interval)) state.interval = g.interval;

@@ -16,7 +16,7 @@ import {
   type LinkSync,
 } from "../lib/linkGroups";
 import { renamedLocalStorage } from "../lib/renamedStorage";
-import { normalizeSymbol } from "../lib/symbol";
+import { normalizeChartSymbol, normalizeSymbol } from "../lib/symbol";
 import { getWidget } from "../lib/widgetRegistry";
 import { workspaceOf, type Workspace } from "../lib/workspaceSync";
 
@@ -148,7 +148,9 @@ export const useTerminal = create<TerminalState>()(
         }));
       },
       pickWidgetSymbol: (id, symbol) => {
-        const sym = normalizeSymbol(symbol);
+        // A chart picks a Spread's expression (#210) as it picks a symbol; it goes to the
+        // widget's group as one does, and the widgets there that can't take one say so (WidgetBody).
+        const sym = normalizeChartSymbol(symbol);
         const widget = useTerminal.getState().widgets.find((w) => w.id === id);
         if (!sym || !widget) return;
         const group = widgetLink(widget);

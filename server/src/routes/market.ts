@@ -37,6 +37,7 @@ import {
   windowAt,
   type PriceHistoryService,
 } from "../priceHistory.js";
+import { parseChartSymbol, spreadOf, spreadQuote, SpreadError, type Spread } from "../spreads.js";
 import {
   marketDataSourceRegistry,
   optionChainFromSources,
@@ -146,6 +147,30 @@ export async function getQuotes(symbols: string[]): Promise<yahoo.Quote[]> {
  * a symbol every source fails is left out rather than given its last-known quote, as the Price
  * Alert checks (#165) want: an alert never fires on a price that isn't live. */
 export async function getQuotesBySymbol(
+  symbols: string[],
+  options: { lastKnown?: boolean } = {}
+): Promise<Map<string, yahoo.Quote>> {
+  // A Spread (#210) is quoted from its symbols' quotes, fetched with the rest, and only when
+  // every one of them has a price (spreads.ts's spreadQuote()).
+  const spreads = new Map<string, Spread>();
+  for (const sym of symbols) {
+    const spread = spreadOf(sym);
+    if (spread) spreads.set(sym, spread);
+  }
+  if (spreads.size === 0) return tickerQuotesBySymbol(symbols, options);
+  const tickers = new Set(symbols.filter((s) => !spreads.has(s)));
+  for (const spread of spreads.values()) for (const s of spread.symbols) tickers.add(s);
+  const quotes = await tickerQuotesBySymbol([...tickers], options);
+  const out = new Map<string, yahoo.Quote>();
+  for (const sym of symbols) {
+    const spread = spreads.get(sym);
+    const q = spread ? spreadQuote(spread, quotes) : quotes.get(sym);
+    if (q) out.set(sym, q);
+  }
+  return out;
+}
+
+async function tickerQuotesBySymbol(
   symbols: string[],
   { lastKnown = true }: { lastKnown?: boolean } = {}
 ): Promise<Map<string, yahoo.Quote>> {
@@ -374,6 +399,7 @@ marketRouter.get("/history/:symbol", async (req, res) => {
     try {
       res.json(await priceHistory.getBarsBefore(symbol, rangeKey, Number(beforeRaw), Number(barsRaw), sessions));
     } catch (err) {
+      if (err instanceof SpreadError) return res.status(400).json({ error: err.message, code: err.code });
       fail(req, res, err);
     }
     return;
@@ -387,6 +413,10 @@ marketRouter.get("/history/:symbol", async (req, res) => {
         : await priceHistory.getHistoryWithFreshness(symbol, rangeKey);
     // An empty window (YTD before the year's first trading bar, eodgooch/OpenTerminal#230) is
     // expected and served as an empty array; no history at all is an error.
+    if (Array.isArray(data) && data.length === 0 && !emptyWindow && spreadOf(symbol)) {
+      // A Spread's symbols each have bars, but none at the same times (#210).
+      return res.status(404).json({ error: `${symbol}: its symbols have no Price Bars at the same times.`, code: NO_PRICE_DATA_CODE });
+    }
     if (!Array.isArray(data) || (data.length === 0 && !emptyWindow)) throw new Error("empty history from all providers");
     // Freshness travels in headers so the body stays the bare candle array
     // every existing caller reads (issue eodgooch/OpenTerminal#162, ADR-0009).
@@ -395,6 +425,7 @@ marketRouter.get("/history/:symbol", async (req, res) => {
     if (warmup > 0 && windowStart !== undefined) res.set(HISTORY_WINDOW_START_HEADER, String(windowStart));
     res.json(data);
   } catch (err) {
+    if (err instanceof SpreadError) return res.status(400).json({ error: err.message, code: err.code });
     if (err instanceof NoIntervalBarsError) {
       return res.status(404).json({
         error: `None of ${symbol}'s sources serves ${err.interval} Price Bars.`,
@@ -402,6 +433,24 @@ marketRouter.get("/history/:symbol", async (req, res) => {
       });
     }
     fail(req, res, err);
+  }
+});
+
+/**
+ * A chart's symbol as typed, read on the server (#210): `{ symbol, spread }`, `symbol` the
+ * plain symbol upper-cased or the Spread's normalized expression, and `spread` that
+ * expression's `{ expression, symbols }` or null for a plain symbol. An expression that can't be
+ * read answers 400 with why. The chart's symbol search asks before charting what was typed.
+ */
+marketRouter.get("/spread", (req, res) => {
+  const raw = String(req.query.expression ?? "");
+  if (!raw.trim()) return res.status(400).json({ error: "Type a symbol or an expression: ?expression=AAPL/SPY." });
+  try {
+    const { symbol, spread } = parseChartSymbol(raw);
+    res.json({ symbol, spread: spread && { expression: spread.expression, symbols: spread.symbols } });
+  } catch (err) {
+    if (err instanceof SpreadError) return res.status(400).json({ error: err.message, code: err.code });
+    throw err;
   }
 });
 
@@ -444,6 +493,7 @@ marketRouter.get("/daily-history/:symbol", async (req, res) => {
     res.set(HISTORY_STALE_HEADER, String(stale));
     res.json(candles);
   } catch (err) {
+    if (err instanceof SpreadError) return res.status(400).json({ error: err.message, code: err.code });
     if (err instanceof NoPriceDataError) {
       return res.status(404).json({ error: `No price data for ${symbol}.`, code: NO_PRICE_DATA_CODE });
     }

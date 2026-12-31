@@ -18,6 +18,7 @@ import {
 } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { marketDataSourceRegistry, priceBarsFromSource, type PriceBarSource } from "./plugins/marketDataSources.js";
 import { createPacer, type Pacer } from "./concurrency.js";
+import { withSpreads } from "./spreadHistory.js";
 import {
   coreBarsPerDay,
   dayBarStart,
@@ -2376,16 +2377,22 @@ export function setPriceBarStore(store: PriceBarStore | undefined): void {
 }
 
 /** The process-wide price-history service, backed by the live providers and
- * the switched-on plugins' Price Bar sources ahead of them. */
-export const priceHistory: PriceHistoryService = createPriceHistoryService(liveSources, {
-  store: () => liveStore,
-  priceBarSources: () => marketDataSourceRegistry.priceBarSources(),
-});
+ * the switched-on plugins' Price Bar sources ahead of them. It takes a Spread's expression
+ * (#210) wherever it takes a symbol (spreadHistory.ts). */
+export const priceHistory: PriceHistoryService = withSpreads(
+  createPriceHistoryService(liveSources, {
+    store: () => liveStore,
+    priceBarSources: () => marketDataSourceRegistry.priceBarSources(),
+  })
+);
 
 /** The price-history service bulk features read (#202, the Screener): the same stored Price Bars
  * and built-in providers as `priceHistory`, but never a plugin's Price Bar source, as no bulk
  * feature asks one (ADR-0011): a screen of 500 symbols mustn't crowd a Broker's feed. What a
- * plugin's source stored for the chart is read from the store like any other bar. */
-export const bulkPriceHistory: PriceHistoryService = createPriceHistoryService(liveSources, {
-  store: () => liveStore,
-});
+ * plugin's source stored for the chart is read from the store like any other bar. It takes a
+ * Spread's expression (#210) as `priceHistory` does. */
+export const bulkPriceHistory: PriceHistoryService = withSpreads(
+  createPriceHistoryService(liveSources, {
+    store: () => liveStore,
+  })
+);

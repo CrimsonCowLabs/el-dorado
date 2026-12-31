@@ -118,6 +118,7 @@ import { asOfLabel, fetchBarsBefore, fetchHistory, HistoryError, NO_INTERVAL_BAR
 import { calculateIndicators, fetchIndicators, fetchLookback } from "../../lib/indicatorsApi";
 import { barForTime, barSpacing, chartLinkBus, linkSync, widgetLink } from "../../lib/linkGroups";
 import { applyLiveTick, shouldApplyLiveTick, ticksLive } from "../../lib/liveTick";
+import { isSpreadSymbol } from "../../lib/symbol";
 import { useLivePrice } from "../../lib/useLivePrice";
 import { visibleBars, volumeProfile } from "../../lib/volumeProfile";
 import { useTerminal, useWidgetSymbol, type WidgetInstance } from "../../store/terminal";
@@ -345,6 +346,9 @@ function buildSeries(chart: IChartApi, chartType: ChartType, shown: readonly Sho
 
 export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const symbol = useWidgetSymbol(widget);
+  // A Spread (#210): an expression of symbols charted as one, its bars worked out on the server.
+  // It has no Drawings, Price Alerts or Chart Overlays here (#211 keeps Drawings and alerts on one).
+  const spread = isSpreadSymbol(symbol);
   const setWidgetState = useTerminal((s) => s.setWidgetState);
   const pickWidgetSymbol = useTerminal((s) => s.pickWidgetSymbol);
   const setLinkInterval = useTerminal((s) => s.setLinkInterval);
@@ -398,9 +402,9 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const lastMergedCandleRef = useRef<Candle | null>(null);
   // The symbol's Price Alerts (#165): the active ones are lines on the price pane, and those on a
   // line Drawing (#166) mark it.
-  const { data: symbolAlerts } = useSymbolAlerts(symbol);
+  const { data: symbolAlerts } = useSymbolAlerts(symbol, !spread);
   // The symbol's Drawings (#160), drawn over the price pane, the same on every chart of it.
-  const drawings = useChartDrawings(symbol, containerRef, (id) => alertsOnDrawing(symbolAlerts?.alerts, id));
+  const drawings = useChartDrawings(symbol, containerRef, (id) => alertsOnDrawing(symbolAlerts?.alerts, id), !spread);
   const { mount: mountDrawings, show: showDrawings, setAlerted } = drawings;
   const drawingsSaveError = useDrawingsStore((s) => s.saveError);
   const drawingAlertError = useDrawingsStore((s) => s.alertError);
@@ -738,8 +742,8 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // The ones turned on that are registered now, in the order they were turned on: their rows. A
   // levels Overlay (#192) takes no row; it draws its lines and bands across the pane instead.
   const turnedOnOverlays = useMemo(
-    () => state.overlays.flatMap((key) => overlayInfos?.find((i) => i.key === key) ?? []),
-    [state.overlays, overlayInfos]
+    () => (spread ? [] : state.overlays.flatMap((key) => overlayInfos?.find((i) => i.key === key) ?? [])),
+    [spread, state.overlays, overlayInfos]
   );
   const shownOverlays = useMemo(() => turnedOnOverlays.filter((i) => i.kind !== "levels"), [turnedOnOverlays]);
   const levelOverlays = useMemo(() => turnedOnOverlays.filter((i) => i.kind === "levels"), [turnedOnOverlays]);
@@ -1405,7 +1409,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     const baseline = lastMergedCandleRef.current;
     const equitySession = marketSession(new Date()).equity;
     if (replayRef.current.mode === "replaying") return;
-    if (!shouldApplyLiveTick({ equitySession, range, interval, lastCandle: baseline, price: livePrice })) return;
+    if (!shouldApplyLiveTick({ equitySession, range, interval, lastCandle: baseline, price: livePrice, signed: spread })) return;
 
     const merged = applyLiveTick(baseline as Candle, livePrice as number);
     lastMergedCandleRef.current = merged;
@@ -1425,7 +1429,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     // the last candle (default view, or crosshair resting on it) — don't
     // clobber the legend while the user is hovering an earlier candle.
     setLegend((prev) => (prev && prev.time === merged.time ? merged : prev));
-  }, [livePrice, range, interval, liveTickNonce]);
+  }, [livePrice, range, interval, liveTickNonce, spread]);
 
   // ---- bar replay (#170): picking its start bar, playing it, leaving it ----
   /** Replays from the drawn bar at `time`: it and every bar before it are shown. */
@@ -1553,7 +1557,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       return;
     }
     // Drawings' keys first: Alt+T, Alt+H, Delete, Escape, Ctrl+Z and Ctrl+Shift+Z (#160).
-    if (drawings.onKey(e)) return;
+    if (!spread && drawings.onKey(e)) return;
     // Escape then leaves a replay, or the picking of its start bar, as Exit replay does (#178). An
     // open menu took the key before it got here; restoring a maximized chart waits for the next one.
     // On the replay bar's speed select too, unlike the keys above, as it is the replay's own.
@@ -1564,7 +1568,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     }
     // Alt+A (#165): a new Price Alert on the selected line Drawing (#166), else at the pointer's
     // price, else at the last close.
-    if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyA" && !(e.target as HTMLElement).closest("input, select, textarea")) {
+    if (!spread && e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyA" && !(e.target as HTMLElement).closest("input, select, textarea")) {
       e.preventDefault();
       const selected = drawings.selected;
       if (drawings.deleting) return;
@@ -1640,6 +1644,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           onOpen={() => setSearch({ open: true, with: "" })}
           onClose={() => setSearch({ open: false, with: "" })}
           onPick={pickSymbol}
+          spreads
         />
         <ChartSymbolSearch
           symbol={symbol}
@@ -1710,30 +1715,34 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           onAdd={(info) => save(addIndicator(state, info))}
           onChange={(id, change) => save(updateIndicator(state, id, change))}
           onRemove={(id) => save(removeIndicator(state, id))}
-          onAlert={(copyId, onPrice) => setAlertRequest({ indicator: { copyId, onPrice }, nonce: Date.now() })}
+          onAlert={spread ? undefined : (copyId, onPrice) => setAlertRequest({ indicator: { copyId, onPrice }, nonce: Date.now() })}
           onApplyTemplate={(next) => save({ ...stateRef.current, ...next })}
         />
-        <ChartAlertsMenu
-          symbol={symbol}
-          interval={state.interval}
-          lastPrice={lastClose}
-          alerts={symbolAlerts?.alerts}
-          allHours={symbolAlerts?.allHours ?? false}
-          request={alertRequest}
-          indicatorLines={indicatorLines}
-          ext={showExtended}
-        />
-        <ChartOverlaysMenu
-          on={state.overlays}
-          infos={overlayInfos}
-          listError={overlaysError ? (overlaysError as Error).message : null}
-          errors={overlayErrors}
-          onToggle={(key) => save(toggleOverlay(state, key))}
-          settings={(key) => overlaySettings(state, key)}
-          levels={levelAnswers}
-          onTogglePart={(key, part) => save(toggleOverlayPart(state, key, part))}
-          onChoose={(key, choice) => save(setOverlayChoice(state, key, choice))}
-        />
+        {!spread && (
+          <ChartAlertsMenu
+            symbol={symbol}
+            interval={state.interval}
+            lastPrice={lastClose}
+            alerts={symbolAlerts?.alerts}
+            allHours={symbolAlerts?.allHours ?? false}
+            request={alertRequest}
+            indicatorLines={indicatorLines}
+            ext={showExtended}
+          />
+        )}
+        {!spread && (
+          <ChartOverlaysMenu
+            on={state.overlays}
+            infos={overlayInfos}
+            listError={overlaysError ? (overlaysError as Error).message : null}
+            errors={overlayErrors}
+            onToggle={(key) => save(toggleOverlay(state, key))}
+            settings={(key) => overlaySettings(state, key)}
+            levels={levelAnswers}
+            onTogglePart={(key, part) => save(toggleOverlayPart(state, key, part))}
+            onChoose={(key, choice) => save(setOverlayChoice(state, key, choice))}
+          />
+        )}
         {shownBacktest && (
           <button
             type="button"
@@ -1828,7 +1837,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
         </div>
       )}
       <div className="chart-body flex flex-1 min-h-0">
-        <ChartDrawingsToolbar drawings={drawings} />
+        {!spread && <ChartDrawingsToolbar drawings={drawings} />}
         <div
           className="relative flex-1 min-h-0 min-w-0"
           onPointerMove={(e) => {
@@ -1840,7 +1849,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           }}
           onContextMenu={(e) => {
             // A right-click on a Drawing is the Drawing's (useChartDrawings); one on a price offers an alert there.
-            if (e.defaultPrevented) return;
+            if (e.defaultPrevented || spread) return;
             const box = containerRef.current?.getBoundingClientRect();
             if (!box) return;
             const price = priceAt({ x: e.clientX - box.left, y: e.clientY - box.top });

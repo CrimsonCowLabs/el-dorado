@@ -145,3 +145,14 @@ describe("API proxy gate", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("API proxy paths (#210)", () => {
+  it("keeps a segment's own slash, a Spread's, encoded upstream, however it was handed over", async () => {
+    const fetchMock = upstreamReturning({});
+    await call(GET, ["history", "AAPL / SPY"]);
+    await call(GET, ["history", "AAPL%20%2F%20SPY"]);
+    await call(GET, ["history", "BRK-B"]);
+    const urls = forwardedCalls(fetchMock).map(([input]) => new URL(String(input)).pathname);
+    expect(urls).toEqual(["/api/history/AAPL%20%2F%20SPY", "/api/history/AAPL%20%2F%20SPY", "/api/history/BRK-B"]);
+  });
+});

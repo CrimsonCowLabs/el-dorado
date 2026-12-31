@@ -217,6 +217,13 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     return new Response(JSON.stringify({ template }), { status: method === "POST" ? 201 : 200 });
   }
   if (url.startsWith("/api/search")) return new Response("[]");
+  // The server's reading of a typed symbol (#210).
+  if (url.startsWith("/api/spread?")) {
+    const typed = new URL(url, "http://x").searchParams.get("expression") ?? "";
+    if (typed.endsWith("+")) return new Response(JSON.stringify({ error: "The expression ends too soon." }), { status: 400 });
+    if (typed === "BRK-B") return new Response(JSON.stringify({ symbol: "BRK-B", spread: null }));
+    return new Response(JSON.stringify({ symbol: "AAPL / SPY", spread: { expression: "AAPL / SPY", symbols: ["AAPL", "SPY"] } }));
+  }
   if (url.startsWith("/api/drawings")) return new Response(JSON.stringify({ drawings: [] }));
   if (url === "/api/indicators") {
     return new Response(
@@ -753,6 +760,55 @@ describe("ChartWidget maximize and symbol search", () => {
     fireEvent.change(screen.getByLabelText("Symbol"), { target: { value: "nvda" } });
     fireEvent.keyDown(screen.getByLabelText("Symbol"), { key: "Enter" });
     expect(useTerminal.getState().widgets[0]).toMatchObject({ symbol: "NVDA", linked: false });
+  });
+});
+
+// #210: an expression typed into the symbol search is read by the server and charted as a Spread.
+describe("ChartWidget Spread Charts", () => {
+  const typeAndEnter = (value: string) => {
+    fireEvent.click(screen.getByRole("button", { name: "AAPL" }));
+    fireEvent.change(screen.getByLabelText("Symbol"), { target: { value } });
+    fireEvent.keyDown(screen.getByLabelText("Symbol"), { key: "Enter" });
+  };
+
+  it("charts an expression as its normalized Spread, with no Drawings, Price Alerts or Chart Overlays", async () => {
+    show();
+    await loaded();
+    expect(screen.getByRole("toolbar", { name: "Drawings" })).toBeTruthy();
+
+    typeAndEnter("aapl/spy");
+    await waitFor(() => expect(useTerminal.getState().activeSymbol).toBe("AAPL / SPY"));
+    expect(fetchMock.mock.calls.map(([u]) => u as string)).toContain("/api/spread?expression=AAPL%2FSPY");
+    await waitFor(() => expect(historyCalls()).toContain("/api/history/AAPL%20%2F%20SPY?range=6M&warmup=200"));
+    expect(screen.queryByRole("toolbar", { name: "Drawings" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Alert/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Overlays/ })).toBeNull();
+    // Its Drawings and alerts aren't asked for.
+    expect(fetchMock.mock.calls.map(([u]) => u as string).filter((u) => u.includes("AAPL%20%2F%20SPY") && !u.startsWith("/api/history"))).toEqual([]);
+  });
+
+  it("picks a ticker the server says isn't a Spread, and says why an expression can't be read", async () => {
+    show();
+    await loaded();
+    typeAndEnter("BRK-B");
+    await waitFor(() => expect(useTerminal.getState().activeSymbol).toBe("BRK-B"));
+
+    fireEvent.click(screen.getByRole("button", { name: "BRK-B" }));
+    fireEvent.change(screen.getByLabelText("Symbol"), { target: { value: "AAPL +" } });
+    fireEvent.keyDown(screen.getByLabelText("Symbol"), { key: "Enter" });
+    expect((await screen.findByRole("alert")).textContent).toBe("The expression ends too soon.");
+    expect(useTerminal.getState().activeSymbol).toBe("BRK-B");
+    expect(screen.getByLabelText("Symbol")).toBeTruthy();
+  });
+
+  it("compares a symbol, never an expression", async () => {
+    show();
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "+ Compare" }));
+    fireEvent.change(screen.getByLabelText("Compare symbol"), { target: { value: "aapl/spy" } });
+    fireEvent.keyDown(screen.getByLabelText("Compare symbol"), { key: "Enter" });
+    expect((saved().compare as string[] | undefined) ?? []).toEqual([]);
+    expect(fetchMock.mock.calls.map(([u]) => u as string).some((u) => u.startsWith("/api/spread"))).toBe(false);
   });
 });
 

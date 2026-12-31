@@ -20,11 +20,12 @@ import {
 import { useDrawingsStore } from "../../lib/drawingsStore";
 
 /** The User's alerts on one symbol, and whether it is watched at all hours (crypto). */
-export function useSymbolAlerts(symbol: string) {
+export function useSymbolAlerts(symbol: string, enabled = true) {
   return useQuery({
     queryKey: [...PRICE_ALERTS_QUERY_KEY, "symbol", symbol],
     queryFn: () => fetchAlerts(symbol),
     refetchInterval: ALERTS_REFRESH_MS,
+    enabled,
   });
 }
 
