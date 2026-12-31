@@ -36,8 +36,8 @@ export type ChartOverlayLevels = {
   /** Where they came from, as an option chain names its source (`plugin:<id>`, `nasdaq`, `yahoo`), and whether it lags. */
   source?: string;
   delayed?: boolean;
-  /** Why a part has nothing to draw. */
-  notes: string[];
+  /** Notes, such as why a part has nothing to draw: each shown while its part is on, or always with none. */
+  notes: Array<{ part?: string; text: string }>;
 };
 
 /** One event, as the server checked it: exactly one of `date` (YYYY-MM-DD) and `time` (UTC epoch

@@ -130,7 +130,7 @@ const register = (api) => {
 export default register;
 ```
 
-A Chart Overlay can draw price levels instead of marking events (2.12.0): give it `levels` in place of `events`, and the `parts` the User switches on and off. `levels({ symbol, choice })` answers `lines` at a price and `bands` reaching `halfWidth` above and below the last close the chart shows, each naming its part, a `title` and optionally its own `color`. With a `choiceName` ("Expiry"), the answer also lists the `choices` the User can pick for the symbol and the `choice` it answered for; the next request names the one picked. `source` and `delayed` label where the levels came from, as an option chain's are, and `notes` say why a part has nothing to draw. The core's Options Levels are drawn this way:
+A Chart Overlay can draw price levels instead of marking events (2.12.0): give it `levels` in place of `events`, and the `parts` the User switches on and off. `levels({ symbol, choice })` answers `lines` at a price and `bands` reaching `halfWidth` above and below the last close the chart shows, each naming its part, a `title` and optionally its own `color`. With a `choiceName` ("Expiry"), the answer also lists the `choices` the User can pick for the symbol and the `choice` it answered for; the next request names the one picked. `source` and `delayed` label where the levels came from, as an option chain's are, and `notes` (`{ part, text }`) say why a part has nothing to draw, shown while that part is on. The core's Options Levels are drawn this way:
 
 ```js
 api.registerChartOverlay({

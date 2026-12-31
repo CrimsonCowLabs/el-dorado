@@ -90,7 +90,7 @@ export function defineChartOverlay(given: ChartOverlayDefinition): ChartOverlayD
     if (!isObject(part) || typeof part.id !== "string" || !ID.test(part.id) || !text(part.name)) {
       throw new Error(`${where}'s parts must each be { id, name }, the id lower-case letters, digits and dashes`);
     }
-    return { id: part.id, name: part.name };
+    return { id: part.id, name: cut(part.name) };
   });
   if (new Set(checkedParts.map((p) => p.id)).size !== checkedParts.length) throw new Error(`${where}'s parts must each have their own id`);
   if (choiceName !== undefined && !text(choiceName)) throw new Error(`${where}'s choiceName must be text`);
@@ -153,7 +153,7 @@ export type CheckedOverlayLevels = {
   choice?: string;
   source?: string;
   delayed?: boolean;
-  notes: string[];
+  notes: Array<{ part?: string; text: string }>;
 };
 
 const listOf = (v: unknown, what: string, max: number): unknown[] => {
@@ -179,7 +179,7 @@ export async function overlayLevels(definition: ChartOverlayDefinition, request:
   if (!isObject(answer)) throw new Error("its levels must answer { lines, bands }");
   const parts = new Set((definition.parts ?? []).map((p) => p.id));
   const partOf = (v: unknown) => {
-    if (typeof v !== "string" || !parts.has(v)) throw new Error(`each line and band must name one of its parts (got ${JSON.stringify(v)})`);
+    if (typeof v !== "string" || !parts.has(v)) throw new Error(`each line, band and note must name one of its parts (got ${JSON.stringify(v)})`);
     return v;
   };
   const colorOf = (v: unknown) => {
@@ -211,8 +211,8 @@ export async function overlayLevels(definition: ChartOverlayDefinition, request:
   if (source !== undefined && !text(source)) throw new Error("its source must be text");
   if (delayed !== undefined && typeof delayed !== "boolean") throw new Error("its delayed must be true or false");
   const notes = listOf(answer.notes, "notes", MAX_OVERLAY_NOTES).map((n) => {
-    if (!text(n)) throw new Error("its notes must be text");
-    return cut(n);
+    if (!isObject(n) || !text(n.text)) throw new Error("its notes must each be { part?, text }");
+    return { ...(n.part !== undefined && { part: partOf(n.part) }), text: cut(n.text) };
   });
   return {
     lines,

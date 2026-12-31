@@ -212,15 +212,23 @@ describe("Options Levels (#192)", () => {
     expect(levels.lines).toEqual([]);
     expect(levels.bands).toEqual([]);
     expect(levels.notes).toEqual([
-      "Max pain unavailable: the 2027-01-08 chain has no open interest.",
-      "Implied move unavailable: no 2027-01-08 strike has a bid and an ask on both its call and its put.",
+      { part: "max-pain", text: "Max pain unavailable: the 2027-01-08 chain has no open interest." },
+      { part: "implied-move", text: "Implied move unavailable: no 2027-01-08 strike has a bid and an ask on both its call and its put." },
+    ]);
+  });
+
+  it("says how many contracts' open interest max pain didn't know", async () => {
+    const c = chain();
+    const some = chain({ calls: [{ ...c.calls[0], openInterest: null }, c.calls[1]] });
+    expect((await optionsLevels(sources({ optionChain: async () => some }), "AAPL", undefined, TODAY)).notes).toEqual([
+      { part: "max-pain", text: "Max pain counts the 1 contract whose open interest isn't known as none open." },
     ]);
   });
 
   it("says so for a symbol with no options", async () => {
     const none = chain({ expirationDates: [], selectedDate: null, calls: [], puts: [] });
     const levels = await optionsLevels(sources({ optionChain: async () => none }), "BRK.A", undefined, TODAY);
-    expect(levels).toMatchObject({ lines: [], bands: [], choices: [], notes: ["No options are listed for BRK.A."] });
+    expect(levels).toMatchObject({ lines: [], bands: [], choices: [], notes: [{ text: "No options are listed for BRK.A." }] });
     expect(levels.choice).toBeUndefined();
   });
 

@@ -883,6 +883,12 @@ export interface ChartOverlayBand {
   color?: string;
 }
 
+/** A note on a Chart Overlay's levels: { part: "max-pain", text: "Max pain unavailable: no open interest." }. */
+export interface ChartOverlayNote {
+  part?: string;
+  text: string;
+}
+
 /** A Chart Overlay's levels for a symbol. */
 export interface ChartOverlayLevels {
   /** At most 100. */
@@ -899,8 +905,12 @@ export interface ChartOverlayLevels {
   source?: string;
   /** Whether what they were worked out from lags the market. Only `false` is labelled real-time. */
   delayed?: boolean;
-  /** Plain-text lines on why a part has nothing to draw: "Max pain unavailable: no open interest". At most 10. */
-  notes?: readonly string[];
+  /**
+   * Plain-text notes, such as why a part has nothing to draw ("Max pain unavailable: no open
+   * interest"), each naming the part it is about, shown only while that part is on, or none for one
+   * about the whole Overlay. At most 10, of 200 characters each.
+   */
+  notes?: readonly ChartOverlayNote[];
 }
 
 // ---------------------------------------------------------------------------------------

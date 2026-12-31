@@ -175,6 +175,7 @@ describe("a levels Chart Overlay", () => {
         choice: "day",
         source: "nasdaq",
         delayed: true,
+        notes: [{ part: "range", text: "Wide today" }, { text: "From the close" }],
       }),
       { symbol: "AAPL" }
     );
@@ -185,7 +186,7 @@ describe("a levels Chart Overlay", () => {
       choice: "day",
       source: "nasdaq",
       delayed: true,
-      notes: [],
+      notes: [{ part: "range", text: "Wide today" }, { text: "From the close" }],
     });
     expect(await overlayLevels(answering({ lines: [] }), { symbol: "AAPL" })).toEqual({ lines: [], bands: [], choices: [], notes: [] });
   });
@@ -198,6 +199,8 @@ describe("a levels Chart Overlay", () => {
     [{ lines: [{ part: "pivot", price: 1, title: "" }] }, /needs a title/],
     [{ lines: [], bands: [{ part: "range", halfWidth: 0, title: "X" }] }, /positive halfWidth/],
     [{ lines: [], delayed: "yes" }, /delayed must be true or false/],
+    [{ lines: [], notes: ["a note"] }, /notes must each be \{ part\?, text \}/],
+    [{ lines: [], notes: [{ part: "other", text: "X" }] }, /must name one of its parts/],
     [{ lines: Array.from({ length: MAX_OVERLAY_LINES + 1 }, () => ({ part: "pivot", price: 1, title: "X" })) }, /at most 100 lines/],
   ])("refuses the answer %o", async (answer, message) => {
     await expect(overlayLevels(answering(answer), { symbol: "AAPL" })).rejects.toThrow(message);

@@ -7,7 +7,7 @@
 // Options Levels (#192, ADR-0029) are the core's too: max pain and the implied move for one expiry,
 // worked out (optionsLevels/levels.ts) from the option chain the Market Data Source order serves,
 // drawn as levels rather than events.
-import type { ChartOverlayDefinition, ChartOverlayEvent, ChartOverlayLevels } from "@crimsoncowlabs/el-dorado-plugin-api";
+import type { ChartOverlayDefinition, ChartOverlayEvent, ChartOverlayLevels, ChartOverlayNote } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { impliedMove, maxPain, type LevelsRow } from "../optionsLevels/levels.js";
 import { defineChartOverlay, type ChartOverlayRegistry } from "./registry.js";
 
@@ -222,19 +222,23 @@ const price = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 
 export async function optionsLevels(sources: CoreOverlaySources, symbol: string, choice?: string, today = newYorkDay(Date.now() / 1000)): Promise<ChartOverlayLevels> {
   const expiry = choice !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(choice) && choice >= today ? choice : undefined;
   const chain = await sources.optionChain(symbol, expiry);
-  const labelled = { source: chain.source, delayed: chain.delayed, choices: chain.expirationDates };
+  const fromChain = { source: chain.source, delayed: chain.delayed, choices: chain.expirationDates };
   if (chain.selectedDate === null || (chain.calls.length === 0 && chain.puts.length === 0)) {
-    return { ...labelled, lines: [], bands: [], notes: [`No options are listed for ${symbol}.`] };
+    return { ...fromChain, lines: [], bands: [], notes: [{ text: `No options are listed for ${symbol}.` }] };
   }
-  const on = chain.selectedDate;
-  const notes: string[] = [];
+  const served = chain.selectedDate;
+  const notes: ChartOverlayNote[] = [];
   const pain = maxPain(chain);
-  if (!pain) notes.push(`Max pain unavailable: the ${on} chain has no open interest.`);
+  const unknownOpenInterest = [...chain.calls, ...chain.puts].filter((r) => r.openInterest == null).length;
+  if (!pain) notes.push({ part: "max-pain", text: `Max pain unavailable: the ${served} chain has no open interest.` });
+  else if (unknownOpenInterest > 0) {
+    notes.push({ part: "max-pain", text: `Max pain counts ${unknownOpenInterest === 1 ? "the 1 contract" : `the ${unknownOpenInterest} contracts`} whose open interest isn't known as none open.` });
+  }
   const move = impliedMove(chain);
-  if (!move) notes.push(`Implied move unavailable: no ${on} strike has a bid and an ask on both its call and its put.`);
+  if (!move) notes.push({ part: "implied-move", text: `Implied move unavailable: no ${served} strike has a bid and an ask on both its call and its put.` });
   return {
-    ...labelled,
-    choice: on,
+    ...fromChain,
+    choice: served,
     lines: pain ? [{ part: "max-pain", price: pain.strike, title: `Max pain ${price(pain.strike)}`, color: MAX_PAIN_COLOR }] : [],
     bands: move ? [{ part: "implied-move", halfWidth: move.move, title: `Implied move ±${move.move.toFixed(2)} (${price(move.strike)} straddle)` }] : [],
     notes,

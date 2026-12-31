@@ -27,8 +27,9 @@ import { alignCloses, baseClose, baseIndex, compareColor, comparisonLine, format
 import { chartFreshnessState, type FreshnessState } from "../../lib/chartFreshness";
 import { MARKER_TOLERANCE, markerAt, MAX_SHOWN_EVENTS, placeOverlayEvents, type MarkerSpot, type OverlayEvents } from "../../lib/chartOverlays";
 import { fetchChartOverlays, fetchOverlayEvents, fetchOverlayLevels, type ChartOverlayEvent, type ChartOverlayLevels } from "../../lib/chartOverlaysApi";
-import { drawnLevels, mergeLevels } from "../../lib/chartLevels";
-import { delayedLabel, optionChainSourceName } from "../../lib/optionChainSource";
+import { drawnLevels, mergeLevels, type OverlayDrawnLevels } from "../../lib/chartLevels";
+import { optionChainSourceName } from "../../lib/optionChainSource";
+import DelayedTag from "../DelayedTag";
 import {
   barsFingerprint,
   calculationBars,
@@ -740,12 +741,12 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   });
   // The ones turned on that are registered now, in the order they were turned on: their rows. A
   // levels Overlay (#192) takes no row; it draws its lines and bands across the pane instead.
-  const onOverlays = useMemo(
+  const turnedOnOverlays = useMemo(
     () => state.overlays.flatMap((key) => overlayInfos?.find((i) => i.key === key) ?? []),
     [state.overlays, overlayInfos]
   );
-  const shownOverlays = useMemo(() => onOverlays.filter((i) => i.kind !== "levels"), [onOverlays]);
-  const levelOverlays = useMemo(() => onOverlays.filter((i) => i.kind === "levels"), [onOverlays]);
+  const shownOverlays = useMemo(() => turnedOnOverlays.filter((i) => i.kind !== "levels"), [turnedOnOverlays]);
+  const levelOverlays = useMemo(() => turnedOnOverlays.filter((i) => i.kind === "levels"), [turnedOnOverlays]);
   const overlayResults = useQueries({
     combine: combineOverlayResults,
     queries: shownOverlays.map((info) => ({
@@ -787,16 +788,16 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   }, [levelOverlays, levelResults]);
   // The bands are about the last close the chart shows: the last drawn bar's, a replayed one's in replay.
   const shownClose = drawn.length > 0 ? drawn[drawn.length - 1].close : null;
-  const shownLevels = useMemo(
-    () =>
-      mergeLevels(
-        levelOverlays.flatMap((info) => {
-          const answer = levelAnswers.get(info.key);
-          return answer ? [drawnLevels(info, answer, overlaySettings(state, info.key).off, shownClose)] : [];
-        })
-      ),
-    [levelOverlays, levelAnswers, state, shownClose]
-  );
+  // Each one's levels as drawn, by key, for its legend row; all of them together for the layer.
+  const drawnByOverlay = useMemo(() => {
+    const out = new Map<string, OverlayDrawnLevels>();
+    for (const info of levelOverlays) {
+      const answer = levelAnswers.get(info.key);
+      if (answer) out.set(info.key, drawnLevels(info, answer, overlaySettings(state, info.key).off, shownClose));
+    }
+    return out;
+  }, [levelOverlays, levelAnswers, state, shownClose]);
+  const shownLevels = useMemo(() => mergeLevels([...drawnByOverlay.values()]), [drawnByOverlay]);
   const levelsLayerRef = useRef<LevelsLayer | null>(null);
   const overlayErrors = useMemo(() => {
     const out = new Map<string, string>();
@@ -1639,8 +1640,8 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           onToggle={(key) => save(toggleOverlay(state, key))}
           settings={(key) => overlaySettings(state, key)}
           levels={levelAnswers}
-          onTogglePart={(key, part) => save(toggleOverlayPart(stateRef.current, key, part))}
-          onChoose={(key, choice) => save(setOverlayChoice(stateRef.current, key, choice))}
+          onTogglePart={(key, part) => save(toggleOverlayPart(state, key, part))}
+          onChoose={(key, choice) => save(setOverlayChoice(state, key, choice))}
         />
         <button
           type="button"
@@ -1788,7 +1789,8 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
               ))}
               {levelOverlays.map((info) => {
                 const answer = levelAnswers.get(info.key);
-                return answer ? <LevelsLegendRow key={info.key} name={info.name} color={info.color} answer={answer} off={overlaySettings(state, info.key).off} /> : null;
+                const shown = drawnByOverlay.get(info.key);
+                return answer && shown ? <LevelsLegendRow key={info.key} name={info.name} color={info.color} answer={answer} shown={shown} /> : null;
               })}
               {indicatorRows.length > 0 && (
                 <div className="chart-legend-row">
@@ -1897,30 +1899,26 @@ function combineLevelResults(results: Array<{ data?: ChartOverlayLevels; error: 
  * expiry), each part it drew, the source it came from with DELAYED or REAL-TIME as the Options
  * widget labels a chain, and why a part has nothing to draw.
  */
-function LevelsLegendRow({ name, color, answer, off }: { name: string; color: string; answer: ChartOverlayLevels; off: readonly string[] }) {
-  const label = delayedLabel(answer.delayed);
-  const parts = [...answer.lines, ...answer.bands].filter((l) => !off.includes(l.part));
+function LevelsLegendRow({ name, color, answer, shown }: { name: string; color: string; answer: ChartOverlayLevels; shown: OverlayDrawnLevels }) {
+  const parts = [...shown.lines, ...shown.bands];
   return (
     <div className="chart-legend-row chart-legend-levels" data-testid="chart-legend-levels">
       <span className="chart-legend-swatch" style={{ background: color }} />
       <span className="chart-legend-symbol">{name}</span>
       {answer.choice && <span className="chart-legend-interval">{answer.choice}</span>}
       {parts.map((l, i) => (
-        <b key={i} style={{ color: l.color ?? color }}>
+        <b key={i} style={{ color: l.color }}>
           {l.title}
         </b>
       ))}
-      {answer.notes.map((note, i) => (
+      {shown.notes.map((note, i) => (
         <span key={`note-${i}`} className="chart-legend-note">
           {note}
         </span>
       ))}
       {answer.source && (
         <span>
-          from {optionChainSourceName(answer.source)}{" "}
-          <b className={label.delayed ? "amber" : "up"} title={label.title}>
-            {label.text}
-          </b>
+          from {optionChainSourceName(answer.source)} <DelayedTag delayed={answer.delayed} />
         </span>
       )}
     </div>

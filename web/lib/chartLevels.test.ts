@@ -9,19 +9,20 @@ const levels: ChartOverlayLevels = {
   lines: [{ part: "max-pain", price: 185, title: "Max pain 185", color: "#e040fb" }],
   bands: [{ part: "implied-move", halfWidth: 5.5, title: "Implied move ±5.50" }],
   choices: [],
-  notes: [],
+  notes: [{ part: "max-pain", text: "Max pain counts 2 contracts as none open." }, { text: "From Nasdaq" }],
 };
 
 describe("drawnLevels", () => {
   it("draws each line at its price and each band about the last close, in the Overlay's colour unless the level has its own", () => {
     expect(drawnLevels(info, levels, [], 190)).toEqual({
+      notes: ["Max pain counts 2 contracts as none open.", "From Nasdaq"],
       lines: [{ overlay: "options-levels", price: 185, title: "Max pain 185", color: "#e040fb" }],
       bands: [{ overlay: "options-levels", from: 184.5, to: 195.5, title: "Implied move ±5.50", color: "#26c6da" }],
     });
   });
 
   it("leaves out the parts switched off", () => {
-    expect(drawnLevels(info, levels, ["max-pain"], 190).lines).toEqual([]);
+    expect(drawnLevels(info, levels, ["max-pain"], 190)).toMatchObject({ lines: [], notes: ["From Nasdaq"] });
     expect(drawnLevels(info, levels, ["implied-move"], 190).bands).toEqual([]);
   });
 

@@ -171,7 +171,7 @@ const levelsAnswer = (choice: string | null) => ({
   choice: choice ?? "2099-01-16",
   source: choice ? "plugin:tastytrade" : "nasdaq",
   delayed: !choice,
-  notes: [],
+  notes: [{ part: "max-pain", text: "Max pain counts the 1 contract whose open interest isn't known as none open." }],
 });
 const levelsCalls = () => fetchMock.mock.calls.map(([url]) => url as string).filter((u) => u.includes("/levels?"));
 const overlayServer = {
@@ -1052,6 +1052,7 @@ describe("ChartWidget Options Levels (#192)", () => {
     expect(legend.textContent).toContain("2099-01-16");
     expect(legend.textContent).toContain("Max pain 10");
     expect(legend.textContent).toContain("from Nasdaq DELAYED");
+    expect(legend.textContent).toContain("open interest isn't known");
   });
 
   it("switches each part on and off, and picks the expiry, saved with the widget", async () => {

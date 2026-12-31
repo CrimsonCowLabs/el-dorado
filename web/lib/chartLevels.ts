@@ -8,15 +8,18 @@ import type { ChartOverlayInfo, ChartOverlayLevels } from "./chartOverlaysApi";
 export type DrawnLine = { overlay: string; price: number; title: string; color: string };
 export type DrawnBand = { overlay: string; from: number; to: number; title: string; color: string };
 export type DrawnLevels = { lines: DrawnLine[]; bands: DrawnBand[] };
+/** One Overlay's levels as drawn, with the notes of its parts that are on, for its legend row. */
+export type OverlayDrawnLevels = DrawnLevels & { notes: string[] };
 
 /**
  * One Overlay's levels as drawn: its lines, and each band from `lastClose − halfWidth` to
  * `lastClose + halfWidth`, leaving out the parts in `off`. With no last close (no bars yet) there
  * is nothing for a band to be about, so none is drawn.
  */
-export function drawnLevels(info: Pick<ChartOverlayInfo, "key" | "color">, levels: ChartOverlayLevels, off: readonly string[], lastClose: number | null): DrawnLevels {
+export function drawnLevels(info: Pick<ChartOverlayInfo, "key" | "color">, levels: ChartOverlayLevels, off: readonly string[], lastClose: number | null): OverlayDrawnLevels {
   const on = (part: string) => !off.includes(part);
   return {
+    notes: levels.notes.filter((n) => n.part === undefined || on(n.part)).map((n) => n.text),
     lines: levels.lines.filter((l) => on(l.part)).map((l) => ({ overlay: info.key, price: l.price, title: l.title, color: l.color ?? info.color })),
     bands:
       lastClose === null || !Number.isFinite(lastClose)
@@ -28,6 +31,6 @@ export function drawnLevels(info: Pick<ChartOverlayInfo, "key" | "color">, level
 }
 
 /** Every shown Overlay's levels together, in the order they were turned on. */
-export function mergeLevels(all: readonly DrawnLevels[]): DrawnLevels {
+export function mergeLevels(all: readonly OverlayDrawnLevels[]): DrawnLevels {
   return { lines: all.flatMap((l) => l.lines), bands: all.flatMap((l) => l.bands) };
 }

@@ -3,7 +3,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiGet, fmt, fmtBig } from "../../lib/api";
-import { delayedLabel, optionChainSourceName } from "../../lib/optionChainSource";
+import { optionChainSourceName } from "../../lib/optionChainSource";
+import DelayedTag from "../DelayedTag";
 import { useWidgetSymbol, type WidgetInstance } from "../../store/terminal";
 import OptionsSessionStatus from "../OptionsSessionStatus";
 
@@ -148,15 +149,5 @@ export default function OptionsWidget({ widget }: { widget: WidgetInstance }) {
         </tbody>
       </table>
     </div>
-  );
-}
-
-/** A chain's DELAYED or REAL-TIME tag. */
-function DelayedTag({ delayed }: { delayed: boolean }) {
-  const label = delayedLabel(delayed);
-  return (
-    <span className={label.delayed ? "amber" : "up"} title={label.title}>
-      {label.text}
-    </span>
   );
 }

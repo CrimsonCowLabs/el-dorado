@@ -153,6 +153,9 @@ export const DEFAULT_CHART_STATE: ChartState = {
 
 /** The most Chart Overlays one chart keeps turned on. */
 export const MAX_CHART_OVERLAYS = 20;
+/** The most parts a levels Overlay has (the server's MAX_OVERLAY_PARTS), and the longest value its setting keeps. */
+const MAX_OVERLAY_PARTS = 20;
+const MAX_OVERLAY_CHOICE = 200;
 
 /**
  * The eight fixed Indicators before #162, as the copies of registered Indicators they became,
@@ -248,8 +251,8 @@ function readOverlaySettings(raw: unknown): Record<string, OverlaySettings> {
   const out: Record<string, OverlaySettings> = {};
   for (const [key, value] of Object.entries(raw).slice(0, MAX_CHART_OVERLAYS * 2)) {
     if (!ID.test(key) || !isObject(value)) continue;
-    const off = Array.isArray(value.off) ? [...new Set(value.off.filter((p): p is string => typeof p === "string" && ID.test(p)))].slice(0, 20) : [];
-    const choice = typeof value.choice === "string" && value.choice.trim() !== "" ? value.choice.slice(0, 200) : undefined;
+    const off = Array.isArray(value.off) ? [...new Set(value.off.filter((p): p is string => typeof p === "string" && ID.test(p)))].slice(0, MAX_OVERLAY_PARTS) : [];
+    const choice = typeof value.choice === "string" && value.choice.trim() !== "" ? value.choice.slice(0, MAX_OVERLAY_CHOICE) : undefined;
     out[key] = { ...(choice !== undefined && { choice }), off };
   }
   return out;
