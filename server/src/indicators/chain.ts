@@ -17,7 +17,8 @@
 // - Its warmup is the lookbacks along the chain added up (an SMA 9 of an RSI 14 needs 9 bars
 //   more than the RSI), up to the MAX_LOOKBACK_BARS the chart is served.
 // - When any Indicator along the chain can't be calculated now (its Plugin switched off, say,
-//   indicatorUnavailable), neither can the chain: a chart draws it as an error, an alert waits.
+//   indicatorUnavailable), neither can the chain: the chart doesn't draw it (its dialog says its
+//   source isn't available) until it can, an alert waits, and the API answers it as an error.
 import type { IndicatorBar } from "@crimsoncowlabs/el-dorado-plugin-api";
 import {
   aheadOf,

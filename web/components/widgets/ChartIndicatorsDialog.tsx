@@ -160,7 +160,7 @@ export default function ChartIndicatorsDialog({
                         )}
                         <span className={`chart-indicators-label ${shown ? "" : "dim"}`}>
                           {label}
-                          {!shown && infos && " (not available)"}
+                          {!shown && infos && (copy.source && infos.some((i) => i.key === copy.indicator) ? " (its source isn't available)" : " (not available)")}
                         </span>
                         {shown && (
                           <button

@@ -43,16 +43,14 @@ export function describeIndicator({ key, pluginId, definition }: RegisteredIndic
   };
 }
 
-type Spec = IndicatorChainSpec;
-
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** The `indicators` of a request body, or null when it isn't a list of `{ indicator, params,
  * source? }`, each source a chain's (chainShapeProblem). */
-function readSpecs(raw: unknown): Spec[] | null {
+function readSpecs(raw: unknown): IndicatorChainSpec[] | null {
   if (!Array.isArray(raw) || raw.length > MAX_INDICATORS_PER_REQUEST) return null;
   if (!raw.every((s) => isObject(s) && typeof s.indicator === "string" && chainShapeProblem(s) === null)) return null;
-  return raw as Spec[];
+  return raw as IndicatorChainSpec[];
 }
 
 /** The posted bars, or null when they aren't `[time, open, high, low, close, volume]` rows of finite numbers. */
