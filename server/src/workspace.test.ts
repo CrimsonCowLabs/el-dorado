@@ -2,7 +2,7 @@ import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openWorkspaceStore, type WorkspaceStore } from "./workspace.js";
 
-// The Workspace (ADR-0017, #43): a User's widgets, grid layout, watchlist and active symbol, kept
+// The Workspace (ADR-0017, #43): a User's widgets, grid layout and active symbol, kept
 // in terminal.db so every browser and address shows the same one. Each User has their own (#63).
 
 let sqlite: Database.Database;
@@ -13,7 +13,6 @@ const workspace = {
   activeSymbol: "NVDA",
   widgets: [{ id: "w-chart", type: "chart", linked: true }],
   layout: [{ i: "w-chart", x: 0, y: 0, w: 7, h: 12 }],
-  watchlist: ["NVDA", "SPY"],
 };
 
 beforeEach(() => {
@@ -38,7 +37,7 @@ describe("Workspace store", () => {
   it("replaces the one Workspace on each save and bumps its version: the latest save wins", () => {
     store.put(1, workspace);
     now += 1000;
-    const next = { ...workspace, watchlist: ["TSLA"] };
+    const next = { ...workspace, activeSymbol: "TSLA" };
     expect(store.put(1, next)).toMatchObject({ workspace: next, version: 2, updatedAt: "2026-12-14T12:00:01.000Z" });
     expect(store.get(1).workspace).toEqual(next);
     expect(sqlite.prepare("SELECT COUNT(*) AS n FROM workspace").get()).toEqual({ n: 1 });
@@ -56,7 +55,7 @@ describe("the Workspace's identity", () => {
   it("is made when the first Workspace is saved, and stays the same across saves and reopens", () => {
     const { identity } = store.put(1, workspace);
     expect(identity).toMatch(/^[0-9a-f-]{36}$/);
-    expect(store.put(1, { ...workspace, watchlist: ["TSLA"] }).identity).toBe(identity);
+    expect(store.put(1, { ...workspace, activeSymbol: "TSLA" }).identity).toBe(identity);
     expect(openWorkspaceStore(sqlite).get(1).identity).toBe(identity);
   });
 
@@ -105,7 +104,7 @@ describe("the Workspace's identity", () => {
 
 // ADR-0021, #63: each User has their own Workspace, with its own version and identity.
 describe("each User's Workspace", () => {
-  const theirs = { ...workspace, activeSymbol: "TSLA", watchlist: ["TSLA", "NVDA"] };
+  const theirs = { ...workspace, activeSymbol: "TSLA" };
 
   it("is apart from every other User's, with its own version and identity", () => {
     const ann = store.put(1, workspace);
@@ -121,11 +120,8 @@ describe("each User's Workspace", () => {
     ]);
   });
 
-  it("lists every User's watchlist symbols together, each once, for the server's own work", () => {
-    expect(store.watchlistSymbols()).toEqual([]);
-    store.put(1, workspace);
-    store.put(2, theirs);
-    expect(store.watchlistSymbols()).toEqual(["NVDA", "SPY", "TSLA"]);
+  it("drops the watchlist a browser's copy from before #196 still sends, as the User's Watchlists hold it now", () => {
+    expect(store.put(1, { ...workspace, watchlist: ["NVDA"] } as typeof workspace).workspace).toEqual(workspace);
   });
 
   it("is the first Admin's when it was the one Workspace before #63, kept as it was", () => {

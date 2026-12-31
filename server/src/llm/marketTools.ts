@@ -16,7 +16,7 @@ export const GET_QUOTE_TOOL: ToolDef = {
   description:
     "Look up a live quote (price, change, volume, and fundamentals where available) for a single stock, ETF, or " +
     "crypto ticker symbol. Use this to ground research in current market data for any symbol -- the user's own " +
-    "positions and watchlist are already shared as context, so this is for looking up other symbols on demand.",
+    "positions and Watchlists are already shared as context, so this is for looking up other symbols on demand.",
   parameters: {
     type: "object",
     properties: {

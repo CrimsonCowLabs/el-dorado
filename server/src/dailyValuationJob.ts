@@ -1,6 +1,6 @@
 // The end-of-day Daily Valuation job (ADR-0020, #56). Each trading day at 16:30 ET, or 30 minutes
 // after an early close, by the market calendar (ADR-0012), it brings daily Price Bars up to date
-// for every symbol held in a Portfolio or on any User's Workspace watchlist, syncs each Linked
+// for every symbol held in a Portfolio or on any User's Watchlist (#196), syncs each Linked
 // Portfolio from its Broker, and stores a live Daily Valuation of every Portfolio (dailyValuation.ts
 // values one). It runs once per trading day: the day's run is recorded in terminal.db before it starts,
 // so a restart after it ran doesn't run it again. A Portfolio that can't be valued (its Broker
@@ -65,7 +65,7 @@ export interface DailyValuationDeps {
   syncFromBroker(portfolioId: number): Promise<boolean>;
   /** What a Portfolio holds now (positions.ts's portfolioHoldings: a Linked one at its last sync), or null when it's gone. */
   holdings(portfolioId: number): Pick<PortfolioHoldings, "positions" | "cash"> | null;
-  /** The symbols on any User's Workspace watchlist. */
+  /** The symbols on any User's Watchlist (watchlists.ts's everySymbol). */
   watchlist(): string[];
   /** Brings the daily Price Bars of `symbols` up to date, and answers each one's close on `date` that it has. */
   refreshDailyCloses(symbols: string[], date: string): Promise<Map<string, number>>;

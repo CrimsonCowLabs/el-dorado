@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Fragment, useMemo, useState } from "react";
 import { apiGet, fmt, pctClass } from "../../lib/api";
 import { symbolsParam } from "../../lib/symbol";
-import { useTerminal } from "../../store/terminal";
+import { everyWatchlistSymbol, useWatchlists } from "../../lib/watchlists";
 
 type EconEvent = {
   title: string;
@@ -182,7 +182,9 @@ function EarningsHistoryRows({ symbol }: { symbol: string }) {
 }
 
 function EarningsTab() {
-  const watchlist = useTerminal((s) => s.watchlist);
+  // Every symbol on any of the User's Watchlists (#196).
+  const { watchlists } = useWatchlists();
+  const watchlist = useMemo(() => everyWatchlistSymbol(watchlists ?? []), [watchlists]);
   const [expanded, setExpanded] = useState<string | null>(null);
 
   const { data = [], isLoading, error } = useQuery({
@@ -241,7 +243,7 @@ function EarningsTab() {
         {sorted.length === 0 && (
           <tr>
             <td colSpan={4} className="dim p-3">
-              No upcoming earnings data for your watchlist.
+              No upcoming earnings data for your Watchlists.
             </td>
           </tr>
         )}

@@ -26,7 +26,6 @@ const DEFAULTS: Workspace = {
   activeSymbol: "AAPL",
   widgets: [{ id: "w-chart", type: "chart", linked: true }],
   layout: [{ i: "w-chart", x: 0, y: 0, w: 7, h: 12 }],
-  watchlist: ["AAPL", "SPY"],
 };
 
 const MINE: Workspace = {
@@ -39,10 +38,9 @@ const MINE: Workspace = {
     { i: "w-chart", x: 0, y: 0, w: 7, h: 12 },
     { i: "w-news-1", x: 7, y: 0, w: 5, h: 6 },
   ],
-  watchlist: ["NVDA"],
 };
 
-const OTHER: Workspace = { ...MINE, activeSymbol: "TSLA", watchlist: ["TSLA", "SPY"] };
+const OTHER: Workspace = { ...MINE, activeSymbol: "TSLA" };
 
 /** The page's workspace store: what it shows, and who is told when it changes. */
 function fakeStore(initial: Workspace) {
@@ -52,7 +50,7 @@ function fakeStore(initial: Workspace) {
     get state() {
       return state;
     },
-    /** An edit, as a widget drag or a watchlist change makes one. */
+    /** An edit, as a widget drag or a new active symbol makes one. */
     edit(change: Partial<Workspace>) {
       state = { ...state, ...change };
       listeners.forEach((l) => l());
@@ -238,7 +236,7 @@ describe("taking the server's Workspace", () => {
 
   it("keeps the first copy it set aside, never a later one", async () => {
     memory.set(BEFORE_SYNC_KEY, JSON.stringify(MINE));
-    const store = fakeStore({ ...MINE, watchlist: ["XOM"] });
+    const store = fakeStore({ ...MINE, activeSymbol: "XOM" });
     const server = fakeServer({ workspace: OTHER, version: 4, updatedAt: null });
     start(store, server);
     await server.answer();
@@ -258,7 +256,7 @@ describe("taking the server's Workspace", () => {
   it("changes nothing when both copies already match, however their keys are ordered", async () => {
     const store = fakeStore(MINE);
     const reordered = JSON.parse(
-      JSON.stringify({ watchlist: MINE.watchlist, layout: [...MINE.layout].reverse(), widgets: MINE.widgets, activeSymbol: MINE.activeSymbol })
+      JSON.stringify({ layout: [...MINE.layout].reverse(), widgets: MINE.widgets, activeSymbol: MINE.activeSymbol })
     );
     const server = fakeServer({ workspace: reordered, version: 4, updatedAt: null });
     start(store, server);
@@ -274,11 +272,11 @@ describe("taking the server's Workspace", () => {
     const store = fakeStore(MINE);
     const server = fakeServer({ workspace: OTHER, version: 4, updatedAt: null });
     start(store, server);
-    store.edit({ watchlist: ["NVDA", "AMD"] });
+    store.edit({ activeSymbol: "AMD" });
     await server.answer();
-    expect(store.state.watchlist).toEqual(["NVDA", "AMD"]);
+    expect(store.state.activeSymbol).toBe("AMD");
     await vi.advanceTimersByTimeAsync(1000);
-    expect(server.saves).toEqual([{ workspace: { ...MINE, watchlist: ["NVDA", "AMD"] }, keepalive: false }]);
+    expect(server.saves).toEqual([{ workspace: { ...MINE, activeSymbol: "AMD" }, keepalive: false }]);
     expect(server.stored.version).toBe(5);
   });
 
@@ -309,7 +307,7 @@ describe("taking the server's Workspace", () => {
 // another terminal.db behind the server, whose versions count from its own start. A browser that
 // remembers a version of another database's Workspace treats itself as never synced.
 describe("a terminal.db replaced behind the server", () => {
-  const OLDER: Workspace = { ...MINE, watchlist: ["XOM"] };
+  const OLDER: Workspace = { ...MINE, activeSymbol: "XOM" };
 
   it("takes the new database's copy, though its version is lower, and doesn't upload its own", async () => {
     remember(9);
@@ -451,7 +449,7 @@ describe("a browser that synced before Workspaces had an identity", () => {
   });
 
   it("sets the replaced copy aside over an older one, as on any change of database", async () => {
-    memory.set(BEFORE_SYNC_KEY, JSON.stringify({ ...MINE, watchlist: ["XOM"] }));
+    memory.set(BEFORE_SYNC_KEY, JSON.stringify({ ...MINE, activeSymbol: "XOM" }));
     memory.set(OLD_SYNCED_VERSION_KEY, "4");
     const store = fakeStore(MINE);
     const server = fakeServer({ workspace: OTHER, version: 4, updatedAt: null });
@@ -506,10 +504,10 @@ describe("saving the Workspace", () => {
 
   it("saves a pending change at once when the page is hidden or closed", async () => {
     const { store, server } = await synced();
-    store.edit({ watchlist: ["NVDA", "AMD"] });
+    store.edit({ activeSymbol: "AMD" });
     hide();
     await vi.advanceTimersByTimeAsync(0);
-    expect(server.saves).toEqual([{ workspace: { ...MINE, watchlist: ["NVDA", "AMD"] }, keepalive: true }]);
+    expect(server.saves).toEqual([{ workspace: { ...MINE, activeSymbol: "AMD" }, keepalive: true }]);
     await vi.advanceTimersByTimeAsync(5000);
     expect(server.saves).toHaveLength(1);
   });
@@ -526,12 +524,12 @@ describe("saving the Workspace", () => {
     const realSave = server.saveWorkspace;
     server.saveWorkspace = vi.fn().mockRejectedValueOnce(new Error("offline")).mockImplementation(realSave);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    store.edit({ watchlist: ["NVDA", "AMD"] });
+    store.edit({ activeSymbol: "AMD" });
     await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
     expect(warn).toHaveBeenCalled();
     hide();
     await vi.advanceTimersByTimeAsync(0);
-    expect(server.stored.workspace?.watchlist).toEqual(["NVDA", "AMD"]);
+    expect(server.stored.workspace?.activeSymbol).toBe("AMD");
     warn.mockRestore();
   });
 
@@ -663,9 +661,10 @@ describe("retrying a save that failed", () => {
     expect(server.stored.version).toBe(4);
 
     api.down = false;
-    store.edit({ watchlist: ["NVDA", "AMD"] });
+    const moved = [{ ...MINE.layout[0], x: 1 }, ...MINE.layout.slice(1)];
+    store.edit({ layout: moved });
     await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
-    expect(server.stored).toMatchObject({ workspace: { ...MINE, activeSymbol: "AMD", watchlist: ["NVDA", "AMD"] }, version: 5 });
+    expect(server.stored).toMatchObject({ workspace: { ...MINE, activeSymbol: "AMD", layout: moved }, version: 5 });
   });
 
   it("saves the edit the next time the tab is focused once the API is back", async () => {
@@ -716,7 +715,7 @@ describe("retrying a save that failed", () => {
   it("keeps one retry waiting however many edits fail, so an outage isn't sent a storm", async () => {
     const { store, api } = await apiStopped();
     for (let n = 0; n < 30; n++) {
-      store.edit({ watchlist: [`S${n}`] });
+      store.edit({ activeSymbol: `S${n}` });
       await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS + 100);
     }
     // One save per edit, as when the API is up, and no retries piled up behind them: the
@@ -754,13 +753,13 @@ describe("refreshing when the tab comes back into focus", () => {
 
   it("shows an edit saved in another tab when this one is focused", async () => {
     const { server, storeA, storeB, tabB } = await twoTabs();
-    storeA.edit({ watchlist: ["NVDA", "AMD"] });
+    storeA.edit({ activeSymbol: "AMD" });
     await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
     expect(server.stored.version).toBe(5);
 
     tabB.show();
     await server.answer();
-    expect(storeB.state).toEqual({ ...MINE, watchlist: ["NVDA", "AMD"] });
+    expect(storeB.state).toEqual({ ...MINE, activeSymbol: "AMD" });
     // Taking it is not an edit: nothing is saved back.
     await vi.advanceTimersByTimeAsync(5000);
     expect(server.saves).toHaveLength(1);

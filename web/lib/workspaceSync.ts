@@ -45,7 +45,6 @@ export type Workspace = {
   activeSymbol: string;
   widgets: WidgetInstance[];
   layout: LayoutItem[];
-  watchlist: string[];
   /** Each link group's symbol and what its charts share (#167); absent while none is set, as in
    * a Workspace saved before #167. */
   linkGroups?: LinkGroups;
@@ -231,9 +230,9 @@ export function sameWorkspace(a: Workspace, b: Workspace): boolean {
 }
 
 function workspaceKey(workspace: Workspace): string {
-  const { activeSymbol, widgets, layout, watchlist, linkGroups } = workspaceOf(workspace);
+  const { activeSymbol, widgets, layout, linkGroups } = workspaceOf(workspace);
   const sortedLayout = [...layout].sort((x, y) => (x.i < y.i ? -1 : x.i > y.i ? 1 : 0));
-  return stableJson({ activeSymbol, widgets, layout: sortedLayout, watchlist, linkGroups });
+  return stableJson({ activeSymbol, widgets, layout: sortedLayout, linkGroups });
 }
 
 /** JSON with every object's keys sorted, and undefined values dropped as JSON drops them. */
@@ -246,10 +245,11 @@ function stableJson(value: unknown): string {
 }
 
 /** Only the Workspace's own fields of the page's state. Link groups are left out while there are
- * none, so a Workspace with none is the same as one saved before #167. */
-export function workspaceOf({ activeSymbol, widgets, layout, watchlist, linkGroups }: Workspace): Workspace {
+ * none, so a Workspace with none is the same as one saved before #167. The `watchlist` a copy
+ * from before #196 holds is dropped: the User's Watchlists are kept apart (lib/watchlists.ts). */
+export function workspaceOf({ activeSymbol, widgets, layout, linkGroups }: Workspace): Workspace {
   const groups = linkGroups && Object.keys(linkGroups).length > 0 ? { linkGroups } : {};
-  return { activeSymbol, widgets, layout, watchlist, ...groups };
+  return { activeSymbol, widgets, layout, ...groups };
 }
 
 export function startWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSync {

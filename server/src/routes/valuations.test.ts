@@ -64,7 +64,7 @@ beforeAll(async () => {
   ({ db } = await import("../db.js"));
   const { brokerRegistry } = await import("../plugins/brokers.js");
   brokerRegistry.register({ pluginId: "fake", enabled: () => true, broker: fakeBroker });
-  const { openWorkspaceStore } = await import("../workspace.js");
+  const { openWatchlistStore } = await import("../watchlists.js");
   const { liveDailyValuationDeps } = await import("../dailyValuationLive.js");
   ({ runDailyValuation } = await import("../dailyValuationJob.js"));
   const { portfolioRouter } = await import("./portfolio.js");
@@ -90,7 +90,7 @@ beforeAll(async () => {
       new Map(symbols.filter((s) => closes.has(s)).map((s) => [s, new Map(december.map((d) => [d, closes.get(s) as number]))])),
   };
   deps = {
-    ...liveDailyValuationDeps(openWorkspaceStore(db)),
+    ...liveDailyValuationDeps(openWatchlistStore(db)),
     refreshDailyCloses: async (symbols) => new Map(symbols.filter((s) => closes.has(s)).map((s) => [s, closes.get(s) as number])),
     optionQuotes: async () => () => null,
   };

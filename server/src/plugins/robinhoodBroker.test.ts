@@ -172,7 +172,7 @@ describe("a Robinhood account as a Linked Portfolio", () => {
   it("is valued by the Daily Valuation job after a sync", async () => {
     const { runDailyValuation } = await import("../dailyValuationJob.js");
     const deps = {
-      ...valuations.liveDailyValuationDeps({ watchlistSymbols: () => [] } as never),
+      ...valuations.liveDailyValuationDeps({ everySymbol: () => [] } as never),
       refreshDailyCloses: async () => new Map([["AAPL", 210]]),
       optionQuotes: async () => () => null,
     };

@@ -32,7 +32,6 @@ const workspace = {
     { i: "w-chart", x: 0, y: 0, w: 7, h: 12 },
     { i: "w-gone-1", x: 7, y: 0, w: 5, h: 6 },
   ],
-  watchlist: ["NVDA", "SPY"],
 };
 
 beforeAll(async () => {
@@ -152,7 +151,7 @@ describe("PUT /api/workspace", () => {
     expect(first.status).toBe(200);
     expect(first.body).toMatchObject({ workspace, version: 1 });
 
-    const next = { ...workspace, watchlist: ["TSLA"] };
+    const next = { ...workspace, activeSymbol: "TSLA" };
     const second = await call("PUT", "/api/workspace", { workspace: next });
     expect(second.body).toMatchObject({ workspace: next, version: 2 });
     expect((await call("GET", "/api/workspace")).body).toMatchObject({ workspace: next, version: 2 });
@@ -174,7 +173,6 @@ describe("PUT /api/workspace", () => {
     ["no activeSymbol", { workspace: { ...workspace, activeSymbol: undefined } }],
     ["widgets that aren't an array", { workspace: { ...workspace, widgets: {} } }],
     ["a layout item that isn't an object", { workspace: { ...workspace, layout: [1] } }],
-    ["a watchlist entry that isn't a symbol", { workspace: { ...workspace, watchlist: [{}] } }],
     ["link groups that aren't an object (#167)", { workspace: { ...workspace, linkGroups: [] } }],
   ])("refuses %s with 400, and keeps the stored Workspace", async (_, body) => {
     await call("PUT", "/api/workspace", { workspace });
@@ -194,7 +192,7 @@ describe("PUT /api/workspace", () => {
   // DATA_DIR, would replace this database's with a layout built on the other.
   it("refuses with 409 a save that names another database's identity, and keeps the stored Workspace", async () => {
     const { identity } = (await call("PUT", "/api/workspace", { workspace })).body;
-    const res = await call("PUT", "/api/workspace", { workspace: { ...workspace, watchlist: ["TSLA"] }, identity: "another-identity" });
+    const res = await call("PUT", "/api/workspace", { workspace: { ...workspace, activeSymbol: "TSLA" }, identity: "another-identity" });
     expect(res.status).toBe(409);
     expect(res.body.error).toEqual(expect.any(String));
     expect(store.get(1)).toMatchObject({ workspace, version: 1, identity });
@@ -205,7 +203,7 @@ describe("PUT /api/workspace", () => {
     ["names none, as a browser that never synced", () => undefined],
   ])("takes a save that %s", async (_, named) => {
     const { identity } = (await call("PUT", "/api/workspace", { workspace })).body;
-    const next = { ...workspace, watchlist: ["TSLA"] };
+    const next = { ...workspace, activeSymbol: "TSLA" };
     const res = await call("PUT", "/api/workspace", { workspace: next, identity: named(identity) });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ workspace: next, version: 2, identity });
@@ -228,16 +226,16 @@ describe("PUT /api/workspace", () => {
   });
 
   it("takes a Workspace larger than the API's usual 100 KB body", async () => {
-    const big = { ...workspace, watchlist: Array.from({ length: 20_000 }, (_, n) => `S${n}`) };
+    const big = { ...workspace, widgets: Array.from({ length: 5_000 }, (_, n) => ({ id: `w-chart-${n}`, type: "chart" })) };
     expect(JSON.stringify({ workspace: big }).length).toBeGreaterThan(150 * 1024);
     const res = await call("PUT", "/api/workspace", { workspace: big });
     expect(res.status).toBe(200);
-    expect(store.get(1).workspace?.watchlist).toHaveLength(20_000);
+    expect(store.get(1).workspace?.widgets).toHaveLength(5_000);
   });
 
   it("refuses a Workspace over the 256 KB cap with 413, and keeps the stored one", async () => {
     await call("PUT", "/api/workspace", { workspace });
-    const huge = { ...workspace, watchlist: Array.from({ length: 40_000 }, (_, n) => `SYMBOL${n}`) };
+    const huge = { ...workspace, widgets: Array.from({ length: 10_000 }, (_, n) => ({ id: `w-chart-${n}`, type: "chart" })) };
     expect(JSON.stringify({ workspace: huge }).length).toBeGreaterThan(256 * 1024);
     const res = await call("PUT", "/api/workspace", { workspace: huge });
     expect(res.status).toBe(413);

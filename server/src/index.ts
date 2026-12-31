@@ -27,6 +27,8 @@ import { openInviteStore } from "./invites.js";
 import { mountWorkspaceRoutes } from "./routes/workspace.js";
 import { openWorkspaceStore } from "./workspace.js";
 import { openDrawingStore } from "./drawings.js";
+import { openWatchlistStore } from "./watchlists.js";
+import { mountWatchlistRoutes } from "./routes/watchlists.js";
 import { mountPriceAlertRoutes } from "./routes/priceAlerts.js";
 import { openPriceAlertStore } from "./priceAlerts/store.js";
 import { startPriceAlertChecks } from "./priceAlerts/job.js";
@@ -155,11 +157,13 @@ app.use(
   aiRouter
 );
 
-// Each User's Workspace (ADR-0017, #43, #63): their widgets, layout, watchlist and active symbol,
+// Each User's Workspace (ADR-0017, #43, #63): their widgets, layout and active symbol,
 // kept here so every browser and address shows the same one. Mounted ahead of the blanket
 // express.json() below because it parses its own body with a 256 KB cap (routes/workspace.ts).
-const workspaceStore = openWorkspaceStore(db);
-mountWorkspaceRoutes(app, workspaceStore);
+mountWorkspaceRoutes(app, openWorkspaceStore(db));
+// Each User's Watchlists (#196), opened after the Workspace's table is up to date: the first
+// open moves every saved Workspace's watchlist over to its User's first Watchlist, once.
+const watchlistStore = openWatchlistStore(db);
 
 // A Positions Import (ADR-0024, #103): a broker's positions file, previewed, applied and undone.
 // Mounted ahead of the blanket express.json() below, whose 100 KB cap a file of many accounts
@@ -257,6 +261,7 @@ mountMarkerRoutes(app);
 const drawingStore = openDrawingStore(db);
 const priceAlertStore = openPriceAlertStore(db);
 mountDrawingRoutes(app, drawingStore, priceAlertStore);
+mountWatchlistRoutes(app, watchlistStore);
 const watchedAllHours = (symbol: string) => CRYPTO_SYMBOLS.has(symbol);
 mountPriceAlertRoutes(app, { store: priceAlertStore, allHours: watchedAllHours, drawing: drawingStore.get, indicators: indicatorRegistry });
 // Chart Overlays (#164, ADR-0028): earnings, insider and Congress trades and each Plugin's events,
@@ -352,7 +357,7 @@ startPriceAlertChecks({
 // ADR-0020, #56: each trading day at 16:30 ET (30 minutes after an early close), brings daily Price
 // Bars up to date for every held and watched symbol and stores a Daily Valuation of every
 // Portfolio, retrying one it couldn't value a few times that evening. See dailyValuationJob.ts.
-startDailyValuations(liveDailyValuationDeps(workspaceStore));
+startDailyValuations(liveDailyValuationDeps(watchlistStore));
 // #57: the trading days the job missed while the server was down are backfilled for manual
 // Portfolios, in the background; Linked Portfolios keep a gap. See dailyValuationBackfill.ts.
 // ADR-0025: options that expired while the server was down are settled first, so the missed

@@ -1,5 +1,5 @@
 // The real reads and writes behind the Daily Valuation job (ADR-0020, #56; dailyValuationJob.ts):
-// terminal.db's Portfolios and Daily Valuations, the Brokers, every User's Workspace watchlist, the
+// terminal.db's Portfolios and Daily Valuations, the Brokers, every User's Watchlists, the
 // shared Price Bar store (through the price-history service, so there's no second copy of stock prices)
 // and option chains. Kept apart from the job so its tests never open a database or the market.
 // The same for backfilling (dailyValuationBackfill.ts, #57), re-valuing stored days after a
@@ -18,7 +18,7 @@ import { fetchOptionQuotes } from "./portfolioValues.js";
 import { priceHistory } from "./priceHistory.js";
 import * as nasdaq from "./providers/nasdaq.js";
 import { portfolioCashAndLink, portfolioHoldings, portfolioLedger, syncFromBroker } from "./positions.js";
-import type { WorkspaceStore } from "./workspace.js";
+import type { WatchlistStore } from "./watchlists.js";
 
 /** How many symbols' daily Price Bars are fetched at once. */
 const REFRESH_CONCURRENCY = 4;
@@ -50,13 +50,13 @@ export async function refreshDailyCloses(symbols: string[], date: string): Promi
 }
 
 /** The job's reads and writes against the running server. */
-export function liveDailyValuationDeps(workspace: WorkspaceStore): DailyValuationDeps {
+export function liveDailyValuationDeps(watchlists: WatchlistStore): DailyValuationDeps {
   return {
     store: openDailyValuationStore(db),
     portfolioIds: () => (db.prepare("SELECT id FROM portfolios ORDER BY id").all() as Array<{ id: number }>).map((r) => r.id),
     syncFromBroker,
     holdings: (id) => portfolioHoldings(id),
-    watchlist: () => workspace.watchlistSymbols(),
+    watchlist: () => watchlists.everySymbol(),
     refreshDailyCloses,
     optionQuotes: fetchOptionQuotes,
     importedPrice: (portfolioId, symbol, onOrBefore) => livePositionsImport().lastImportedPrice(portfolioId, symbol, onOrBefore),

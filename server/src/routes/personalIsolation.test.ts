@@ -33,9 +33,8 @@ const annsWorkspace = {
   activeSymbol: "NVDA",
   widgets: [{ id: "w-chart", type: "chart", linked: true }],
   layout: [{ i: "w-chart", x: 0, y: 0, w: 7, h: 12 }],
-  watchlist: ["NVDA", "SPY"],
 };
-const beasWorkspace = { ...annsWorkspace, activeSymbol: "TSLA", watchlist: ["TSLA"] };
+const beasWorkspace = { ...annsWorkspace, activeSymbol: "TSLA" };
 
 beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "eldorado-personal-isolation-test-"));

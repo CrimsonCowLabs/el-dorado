@@ -10,6 +10,7 @@ import { aiAvailabilityQuery } from "../lib/aiAvailability";
 import type { ImageAttachment } from "../lib/chatMessageParts";
 import { buildPositionsContext, type PositionSnapshot } from "../lib/positionsContext";
 import { buildPortfoliosContext } from "../lib/portfoliosContext";
+import { fetchWatchlists, WATCHLISTS_QUERY_KEY, WATCHLISTS_STALE_MS } from "../lib/watchlists";
 import { useAiChat } from "../store/aiChat";
 import { useTerminal } from "../store/terminal";
 
@@ -55,12 +56,14 @@ const PORTFOLIOS_CONTEXT_STALE_MS = 60_000;
 
 /**
  * Every turn's context, looked up best-effort (any one lookup failing never blocks the chat) and
- * concurrently: the active symbol's quote and the watchlist; the first Portfolio's Positions and
+ * concurrently: the active symbol's quote and the User's Watchlists (#196); the first Portfolio's Positions and
  * recent Transactions (so the model can target an existing row's id for propose_transaction's
  * EDIT/DELETE); and every Portfolio with its Account Type, value and cash (#58).
  */
-async function chatContext(qc: QueryClient, activeSymbol: string, watchlist: string[]): Promise<Record<string, unknown>> {
-  const context: Record<string, unknown> = { activeSymbol, watchlist };
+async function chatContext(qc: QueryClient, activeSymbol: string): Promise<Record<string, unknown>> {
+  const context: Record<string, unknown> = { activeSymbol };
+  // Each list by name with its symbols, from the page's copy when it has one.
+  const watchlists = qc.fetchQuery({ queryKey: WATCHLISTS_QUERY_KEY, queryFn: fetchWatchlists, staleTime: WATCHLISTS_STALE_MS });
   // Shared with the Accounts page and the other widgets under the same query keys.
   const portfolios = qc.fetchQuery({
     queryKey: ["portfolios"],
@@ -72,7 +75,7 @@ async function chatContext(qc: QueryClient, activeSymbol: string, watchlist: str
     queryFn: () => apiGet<AccountsBalance>("/api/portfolios/values"),
     staleTime: PORTFOLIOS_CONTEXT_STALE_MS,
   });
-  const [quoteResult, positionsResult, transactionsResult, portfoliosResult, valuesResult] = await Promise.allSettled([
+  const [quoteResult, positionsResult, transactionsResult, portfoliosResult, valuesResult, watchlistsResult] = await Promise.allSettled([
     apiGet<Quote[]>(`/api/quotes?symbols=${encodeURIComponent(activeSymbol)}`),
     portfolios.then((p) => {
       const pid = p[0]?.id;
@@ -84,8 +87,12 @@ async function chatContext(qc: QueryClient, activeSymbol: string, watchlist: str
     }),
     portfolios,
     values,
+    watchlists,
   ]);
   if (quoteResult.status === "fulfilled") context.quote = quoteResult.value[0];
+  if (watchlistsResult.status === "fulfilled") {
+    context.watchlists = watchlistsResult.value.map(({ name, symbols }) => ({ name, symbols }));
+  }
   if (positionsResult.status === "fulfilled") {
     const positions = buildPositionsContext(positionsResult.value);
     if (positions) context.positions = positions;
@@ -134,10 +141,9 @@ export async function readChatImage(file: File): Promise<{ ok: true; image: Imag
 export function useSendChatTurn(): (turn: { text: string; image: ImageAttachment | null }) => Promise<void> {
   const qc = useQueryClient();
   const activeSymbol = useTerminal((s) => s.activeSymbol);
-  const watchlist = useTerminal((s) => s.watchlist);
   const sendTurn = useAiChat((s) => s.send);
   return async ({ text, image }) => {
-    await sendTurn({ text, image, context: () => chatContext(qc, activeSymbol, watchlist) });
+    await sendTurn({ text, image, context: () => chatContext(qc, activeSymbol) });
     await Promise.all(
       ["pending-actions", "positions", "transactions", "portfolio-values"].map((key) => qc.invalidateQueries({ queryKey: [key] }))
     );

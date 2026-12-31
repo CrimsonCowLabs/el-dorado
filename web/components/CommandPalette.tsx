@@ -8,6 +8,8 @@ import { isHere, WORKSPACE_PATH } from "../lib/appPages";
 import { matchPaletteCommands, type PaletteCommand } from "../lib/paletteCommands";
 import { PLUGIN_SETTINGS_QUERY_KEY, PLUGINS_PATH, type PluginsResponse } from "../lib/pluginSettings";
 import { useIsAdmin } from "../lib/useWebSession";
+import { normalizeSymbol } from "../lib/symbol";
+import { paletteWatchlistId, useWatchlists } from "../lib/watchlists";
 import { useTerminal } from "../store/terminal";
 import { useLeaveGuard } from "./leaveGuard";
 import { useShownPluginPages } from "./useShownPluginPages";
@@ -17,7 +19,8 @@ export default function CommandPalette() {
   const open = useTerminal((s) => s.commandOpen);
   const setOpen = useTerminal((s) => s.setCommandOpen);
   const setActiveSymbol = useTerminal((s) => s.setActiveSymbol);
-  const addToWatchlist = useTerminal((s) => s.addToWatchlist);
+  const widgets = useTerminal((s) => s.widgets);
+  const lists = useWatchlists();
   const setTourOpen = useTerminal((s) => s.setTourOpen);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
@@ -69,7 +72,12 @@ export default function CommandPalette() {
   const pick = (r: SearchResult, watch = false) => {
     if (!goTo(WORKSPACE_PATH)) return;
     setActiveSymbol(r.symbol);
-    if (watch) addToWatchlist(r.symbol);
+    // Shift+Enter adds it to the list the first Watchlist widget shows, or the User's first (#196).
+    const watchlistId = lists.watchlists && paletteWatchlistId(widgets, lists.watchlists);
+    const symbol = normalizeSymbol(r.symbol);
+    if (watch && watchlistId !== undefined && symbol) {
+      lists.addSymbol(watchlistId, symbol).catch((err: unknown) => console.warn("Couldn't add it to the Watchlist:", err));
+    }
     setOpen(false);
   };
 

@@ -1,4 +1,5 @@
-// The Workspace (ADR-0017, #43): a User's widgets, grid layout, watchlist and active symbol.
+// The Workspace (ADR-0017, #43): a User's widgets, grid layout and active symbol. Their
+// Watchlists, which it held before #196, are kept apart from it (watchlists.ts).
 // Each User has one (ADR-0021, #63), not one per browser or device, kept in terminal.db as a row
 // of its own table, so it survives a new browser, a cleared browser or another address. The
 // browser's localStorage only caches it. No User reads or saves another's.
@@ -37,7 +38,6 @@ export interface Workspace {
   activeSymbol: string;
   widgets: Record<string, unknown>[];
   layout: Record<string, unknown>[];
-  watchlist: string[];
   /** Each link group's symbol and what its charts share (#167), the web app's business like a
    * widget's own state; absent while the User has set none. */
   linkGroups?: Record<string, unknown>;
@@ -58,9 +58,6 @@ export interface WorkspaceStore {
   get(userId: number): StoredWorkspace;
   /** Replaces the User's Workspace and bumps its version. The latest save wins. */
   put(userId: number, workspace: Workspace): StoredWorkspace;
-  /** Every symbol on any User's watchlist, each once, for the server's own work (the Daily
-   * Valuation job's Price Bars), never shown to a User. */
-  watchlistSymbols(): string[];
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -74,18 +71,15 @@ export function workspaceProblem(value: unknown): string | null {
     const items = value[list];
     if (!Array.isArray(items) || !items.every(isObject)) return `A Workspace's ${list} is an array of objects.`;
   }
-  const { watchlist } = value;
-  if (!Array.isArray(watchlist) || !watchlist.every((s) => typeof s === "string")) {
-    return "A Workspace's watchlist is an array of symbols.";
-  }
   if (value.linkGroups !== undefined && !isObject(value.linkGroups)) return "A Workspace's linkGroups is an object.";
   return null;
 }
 
-/** Only the Workspace's own fields, so nothing else sent along is stored. */
+/** Only the Workspace's own fields, so nothing else sent along is stored: the `watchlist` a
+ * browser's copy from before #196 still holds is dropped, as the User's Watchlists hold it now. */
 function workspaceOf(value: Workspace): Workspace {
-  const { activeSymbol, widgets, layout, watchlist, linkGroups } = value;
-  return { activeSymbol, widgets, layout, watchlist, ...(linkGroups !== undefined && { linkGroups }) };
+  const { activeSymbol, widgets, layout, linkGroups } = value;
+  return { activeSymbol, widgets, layout, ...(linkGroups !== undefined && { linkGroups }) };
 }
 
 /**
@@ -133,7 +127,6 @@ export function openWorkspaceStore(
     `INSERT INTO workspace (id, user_id, data, version, updated_at, identity) VALUES (?, ?, ?, 1, ?, ?)
      ON CONFLICT (id) DO UPDATE SET data = excluded.data, version = workspace.version + 1, updated_at = excluded.updated_at`
   );
-  const everyWatchlist = db.prepare("SELECT data FROM workspace ORDER BY id");
 
   type Row = { data: string; version: number; updated_at: string; identity: string };
   const get = (userId: number): StoredWorkspace => {
@@ -153,10 +146,6 @@ export function openWorkspaceStore(
       // The identity is made only when this save creates the User's row; a later save keeps it.
       upsert.run(userId, userId, JSON.stringify(workspaceOf(workspace)), new Date(now()).toISOString(), randomUUID());
       return get(userId);
-    },
-    watchlistSymbols() {
-      const symbols = (everyWatchlist.all() as { data: string }[]).flatMap((row) => (JSON.parse(row.data) as Workspace).watchlist);
-      return [...new Set(symbols)];
     },
   };
 }

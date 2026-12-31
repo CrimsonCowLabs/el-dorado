@@ -37,7 +37,8 @@ export type WidgetInstance = {
   /** Before #167: true for the amber group, false for none. Read when `link` is missing, never written. */
   linked?: boolean;
   /** The widget's own saved state, kept with the Workspace (#158): the chart's Bar Interval,
-   * view, chart type, Indicators, EXT and pane sizes (lib/chartState.ts). Plain JSON; each
+   * view, chart type, Indicators, EXT and pane sizes (lib/chartState.ts); a Watchlist widget's
+   * list (`watchlistId`, lib/watchlists.ts, #196). Plain JSON; each
    * widget type reads its own and defaults what it doesn't find. */
   state?: Record<string, unknown>;
 };
@@ -48,7 +49,6 @@ type TerminalState = {
   activeSymbol: string;
   widgets: WidgetInstance[];
   layout: LayoutItem[];
-  watchlist: string[];
   /** Each link group's own symbol and what its charts share (#167). */
   linkGroups: LinkGroups;
   commandOpen: boolean;
@@ -79,8 +79,6 @@ type TerminalState = {
   tileCharts: (preset: TilePreset, rows: number) => void;
   setWidgetState: (id: string, state: Record<string, unknown>) => void;
   setLayout: (layout: LayoutItem[]) => void;
-  addToWatchlist: (s: string) => void;
-  removeFromWatchlist: (s: string) => void;
   resetWorkspace: () => void;
 };
 
@@ -105,7 +103,6 @@ export const DEFAULT_WORKSPACE: Workspace = {
   activeSymbol: "AAPL",
   widgets: DEFAULT_WIDGETS,
   layout: DEFAULT_LAYOUT,
-  watchlist: ["AAPL", "MSFT", "NVDA", "TSLA", "AMZN", "GOOGL", "META", "SPY"],
 };
 
 // Only reached for a type nothing registered, which the add-widget menu can't offer; it
@@ -198,14 +195,6 @@ export const useTerminal = create<TerminalState>()(
           widgets: st.widgets.map((w) => (w.id === id ? { ...w, state } : w)),
         })),
       setLayout: (layout) => set({ layout }),
-      addToWatchlist: (s) => {
-        const sym = normalizeSymbol(s);
-        if (!sym) return;
-        set((st) => ({
-          watchlist: st.watchlist.includes(sym) ? st.watchlist : [...st.watchlist, sym],
-        }));
-      },
-      removeFromWatchlist: (s) => set((st) => ({ watchlist: st.watchlist.filter((x) => x !== s) })),
       resetWorkspace: () => set({ widgets: DEFAULT_WIDGETS, layout: DEFAULT_LAYOUT, linkGroups: {} }),
     }),
     // The local copy of the Workspace (ADR-0017, #43): a cache of the server's, shown at once on
@@ -223,7 +212,6 @@ export const useTerminal = create<TerminalState>()(
           activeSymbol: saved.activeSymbol ?? current.activeSymbol,
           widgets: saved.widgets ?? current.widgets,
           layout: saved.layout ?? current.layout,
-          watchlist: saved.watchlist ?? current.watchlist,
           linkGroups: readLinkGroups(saved.linkGroups),
         };
       },
