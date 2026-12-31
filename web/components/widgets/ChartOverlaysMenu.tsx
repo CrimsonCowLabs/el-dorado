@@ -1,14 +1,17 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { ChartOverlayInfo } from "../../lib/chartOverlaysApi";
+import type { ChartOverlayInfo, ChartOverlayLevels } from "../../lib/chartOverlaysApi";
+import type { OverlaySettings } from "../../lib/chartState";
 
 /**
  * The chart's Overlays menu (#164), under the Overlays button in the top bar: each registered Chart
  * Overlay (the core's, and each switched-on Plugin's; never one of a Plugin that isn't installed or
  * is off), turned on or off for this chart. One whose events couldn't be had says why beside it. A
- * click elsewhere or Escape closes it; Escape then goes no further, so it doesn't also restore a
- * maximized chart.
+ * levels Overlay that is on (#192), such as the Options Levels, lists its parts under it, each
+ * switched on and off, and its setting (the expiry) to pick from the values its answer offers, the
+ * default first. A click elsewhere or Escape closes it; Escape then goes no further, so it doesn't
+ * also restore a maximized chart.
  */
 export default function ChartOverlaysMenu({
   on,
@@ -16,6 +19,10 @@ export default function ChartOverlaysMenu({
   listError,
   errors,
   onToggle,
+  settings,
+  levels,
+  onTogglePart,
+  onChoose,
 }: {
   /** The keys turned on for this chart. */
   on: readonly string[];
@@ -26,6 +33,13 @@ export default function ChartOverlaysMenu({
   /** Why an overlay that is on has no events now, by key. */
   errors: ReadonlyMap<string, string>;
   onToggle: (key: string) => void;
+  /** A levels Overlay's settings on this chart. */
+  settings: (key: string) => OverlaySettings;
+  /** A levels Overlay's latest answer, by key, for the values its setting can take. */
+  levels: ReadonlyMap<string, ChartOverlayLevels>;
+  onTogglePart: (key: string, part: string) => void;
+  /** A value picked for a levels Overlay's setting, or undefined for its default. */
+  onChoose: (key: string, choice: string | undefined) => void;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -58,7 +72,7 @@ export default function ChartOverlaysMenu({
         className={`chart-btn ${open ? "active" : ""}`}
         aria-haspopup="menu"
         aria-expanded={open}
-        title="Mark earnings, insider and Congress trades and other events on the chart"
+        title="Mark earnings, insider and Congress trades and other events on the chart, or draw Options Levels"
         onClick={() => setOpen((o) => !o)}
       >
         Overlays{shown > 0 ? ` ${shown}` : ""}
@@ -70,7 +84,7 @@ export default function ChartOverlaysMenu({
           {infos?.map((info) => {
             const checked = on.includes(info.key);
             const error = checked ? errors.get(info.key) : undefined;
-            return (
+            const item = (
               <button
                 key={info.key}
                 type="button"
@@ -90,6 +104,50 @@ export default function ChartOverlaysMenu({
                   </span>
                 )}
               </button>
+            );
+            if (!checked || info.kind !== "levels") return item;
+            const { choice, off } = settings(info.key);
+            const answer = levels.get(info.key);
+            // The one saved stays listed though the answer no longer offers it (an expiry passed).
+            const choices = answer ? [...answer.choices] : [];
+            if (choice !== undefined && !choices.includes(choice)) choices.unshift(choice);
+            return (
+              <div key={info.key} className="chart-overlays-group" role="group" aria-label={`${info.name} settings`}>
+                {item}
+                {info.choiceName && (
+                  <label className="chart-overlays-choice">
+                    <span>{info.choiceName}</span>
+                    <select
+                      className="chart-select"
+                      aria-label={`${info.name} ${info.choiceName.toLowerCase()}`}
+                      value={choice ?? ""}
+                      onChange={(e) => onChoose(info.key, e.target.value === "" ? undefined : e.target.value)}
+                    >
+                      <option value="">{choice === undefined && answer?.choice ? `Nearest (${answer.choice})` : "Nearest"}</option>
+                      {choices.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {info.parts?.map((part) => {
+                  const partOn = !off.includes(part.id);
+                  return (
+                    <button
+                      key={part.id}
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={partOn}
+                      className={`chart-menu-item chart-overlays-part ${partOn ? "active" : ""}`}
+                      onClick={() => onTogglePart(info.key, part.id)}
+                    >
+                      {part.name}
+                    </button>
+                  );
+                })}
+              </div>
             );
           })}
         </div>

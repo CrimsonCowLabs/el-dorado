@@ -16,7 +16,10 @@ import {
   removeCompare,
   removeIndicator,
   requestedInterval,
+  overlaySettings,
+  setOverlayChoice,
   toggleOverlay,
+  toggleOverlayPart,
   updateIndicator,
   WINDOW_INTERVAL,
   type ChartState,
@@ -50,6 +53,7 @@ describe("readChartState", () => {
       ext: true,
       paneSizes: { price: 3, "rsi-1": 1 },
       overlays: ["insider", "example:proverbs"],
+      overlaySettings: { "options-levels": { choice: "2027-01-15", off: ["implied-move"] } },
       compare: ["SPY", "BTC-USD"],
       volumeProfile: { on: true, rows: 40 },
     };
@@ -229,6 +233,35 @@ describe("a chart's Chart Overlays", () => {
     const on = toggleOverlay(DEFAULT_CHART_STATE, "congress");
     expect(on.overlays).toEqual(["earnings", "congress"]);
     expect(toggleOverlay(on, "earnings").overlays).toEqual(["congress"]);
+  });
+});
+
+describe("a levels Chart Overlay's settings (#192)", () => {
+  it("are none picked and every part on by default, and on a chart saved before #192", () => {
+    expect(DEFAULT_CHART_STATE.overlaySettings).toEqual({});
+    expect(overlaySettings(readChartState({ window: "1Y" }), "options-levels")).toEqual({ off: [] });
+  });
+
+  it("pick a value and switch parts off and on, per Overlay, kept while it is off", () => {
+    let state = setOverlayChoice(DEFAULT_CHART_STATE, "options-levels", "2027-01-15");
+    state = toggleOverlayPart(state, "options-levels", "max-pain");
+    expect(state.overlaySettings).toEqual({ "options-levels": { choice: "2027-01-15", off: ["max-pain"] } });
+    expect(state.overlays).toEqual(["earnings"]);
+    state = toggleOverlayPart(setOverlayChoice(state, "options-levels", undefined), "options-levels", "max-pain");
+    expect(state.overlaySettings).toEqual({ "options-levels": { off: [] } });
+  });
+
+  it("drops what isn't a setting", () => {
+    const read = readChartState({
+      overlaySettings: {
+        "options-levels": { choice: 7, off: ["max-pain", "max-pain", 3, "a b"] },
+        "bad key!": { off: [] },
+        insider: "on",
+        "example:pivots": { choice: " ", off: "pivot" },
+      },
+    });
+    expect(read.overlaySettings).toEqual({ "options-levels": { off: ["max-pain"] }, "example:pivots": { off: [] } });
+    expect(readChartState({ overlaySettings: [] }).overlaySettings).toEqual({});
   });
 });
 

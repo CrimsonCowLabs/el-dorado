@@ -22,6 +22,7 @@ registerCoreChartOverlays(chartOverlays, {
   nextEarnings: async () => null,
   insiderTrades: async () => [],
   congressTrades: async () => [],
+  optionChain: async () => { throw new Error("no chains here"); },
 });
 
 const app = express();
@@ -62,14 +63,14 @@ describe("the example plugin's Chart Overlay", () => {
     const listed = async () => ((await call("/")).body.overlays as Array<{ key: string }>).map((o) => o.key);
     const proverbs = () => call("/example:proverbs/events?symbol=AAPL");
 
-    expect(await listed()).toEqual(["earnings", "insider", "congress", "example:proverbs"]);
+    expect(await listed()).toEqual(["earnings", "insider", "congress", "options-levels", "example:proverbs"]);
     const on = await proverbs();
     expect(on.status).toBe(200);
     expect(on.body.events).toHaveLength(12);
     expect(on.body.events[0]).toMatchObject({ date: expect.stringMatching(/^\d{4}-\d{2}-01$/), title: expect.stringMatching(/proverb$/) });
 
     setPluginEnabled("example", false);
-    expect(await listed()).toEqual(["earnings", "insider", "congress"]);
+    expect(await listed()).toEqual(["earnings", "insider", "congress", "options-levels"]);
     expect((await proverbs()).status).toBe(404);
 
     setPluginEnabled("example", true);

@@ -106,6 +106,13 @@ export type ChartState = {
    */
   overlays: string[];
   /**
+   * Each levels Chart Overlay's settings on this chart (#192), by key: the value picked for its
+   * setting (the Options Levels' expiry; none for its default, the nearest) and the parts the User
+   * switched off (every part is on to start with). Kept while the Overlay is off too, so turning it
+   * on again draws it as it was.
+   */
+  overlaySettings: Record<string, OverlaySettings>;
+  /**
    * The symbols compared with the chart's own (#168), each drawn as its percent change from the
    * first bar in view, in the order they were added. The chart's own symbol, should it be one
    * (picked after it was compared), is kept but not drawn.
@@ -116,6 +123,9 @@ export type ChartState = {
 };
 
 export type VolumeProfileSettings = { on: boolean; rows: number };
+
+/** A levels Chart Overlay's settings on one chart (#192). */
+export type OverlaySettings = { choice?: string; off: string[] };
 
 /** The fewest and most rows a volume profile has, and how many it starts with (TradingView's 24). */
 export const MIN_PROFILE_ROWS = 4;
@@ -136,6 +146,7 @@ export const DEFAULT_CHART_STATE: ChartState = {
   ext: false,
   paneSizes: {},
   overlays: ["earnings"],
+  overlaySettings: {},
   compare: [],
   volumeProfile: { on: false, rows: DEFAULT_PROFILE_ROWS },
 };
@@ -230,6 +241,20 @@ function readOverlays(raw: unknown): string[] {
   return out;
 }
 
+/** The saved levels Overlays' settings (#192): for each Overlay key, a picked value and the parts
+ * switched off, each a part id once; none when there are none (a chart saved before #192). */
+function readOverlaySettings(raw: unknown): Record<string, OverlaySettings> {
+  if (!isObject(raw)) return {};
+  const out: Record<string, OverlaySettings> = {};
+  for (const [key, value] of Object.entries(raw).slice(0, MAX_CHART_OVERLAYS * 2)) {
+    if (!ID.test(key) || !isObject(value)) continue;
+    const off = Array.isArray(value.off) ? [...new Set(value.off.filter((p): p is string => typeof p === "string" && ID.test(p)))].slice(0, 20) : [];
+    const choice = typeof value.choice === "string" && value.choice.trim() !== "" ? value.choice.slice(0, 200) : undefined;
+    out[key] = { ...(choice !== undefined && { choice }), off };
+  }
+  return out;
+}
+
 /** The saved compared symbols: each a plausible symbol once, at most MAX_COMPARED. */
 function readCompare(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
@@ -274,6 +299,7 @@ export function readChartState(raw: unknown): ChartState {
     ext: typeof raw.ext === "boolean" ? raw.ext : d.ext,
     paneSizes,
     overlays: readOverlays(raw.overlays),
+    overlaySettings: readOverlaySettings(raw.overlaySettings),
     compare: readCompare(raw.compare),
     volumeProfile: readVolumeProfile(raw.volumeProfile),
   };
@@ -295,6 +321,24 @@ export function toggleOverlay(state: ChartState, key: string): ChartState {
   if (state.overlays.includes(key)) return { ...state, overlays: state.overlays.filter((k) => k !== key) };
   if (state.overlays.length >= MAX_CHART_OVERLAYS) return state;
   return { ...state, overlays: [...state.overlays, key] };
+}
+
+/** A levels Chart Overlay's settings on this chart: none picked and every part on, unless saved. */
+export function overlaySettings(state: ChartState, key: string): OverlaySettings {
+  return state.overlaySettings[key] ?? { off: [] };
+}
+
+/** A levels Chart Overlay's setting picked (an expiry), or put back to its default with undefined. */
+export function setOverlayChoice(state: ChartState, key: string, choice: string | undefined): ChartState {
+  const { off } = overlaySettings(state, key);
+  return { ...state, overlaySettings: { ...state.overlaySettings, [key]: { ...(choice !== undefined && { choice }), off } } };
+}
+
+/** One part of a levels Chart Overlay switched off, or back on. */
+export function toggleOverlayPart(state: ChartState, key: string, part: string): ChartState {
+  const current = overlaySettings(state, key);
+  const off = current.off.includes(part) ? current.off.filter((p) => p !== part) : [...current.off, part];
+  return { ...state, overlaySettings: { ...state.overlaySettings, [key]: { ...current, off } } };
 }
 
 /** A Chart Window picked as a zoom preset: its Bar Interval and its span. */

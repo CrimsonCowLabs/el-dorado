@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { useTerminal, type WidgetInstance } from "../../store/terminal";
 import { OLDER_PAGE_BARS, rangeOf } from "../../lib/chartSeries";
 import ChartWidget from "./ChartWidget";
+import { LevelsLayer } from "./chartLevelsLayer";
 
 // #158: the chart's TradingView layout and behaviour, driven in happy-dom. lightweight-charts
 // draws on a canvas happy-dom doesn't have, so it is replaced by a fake that keeps the visible
@@ -150,7 +151,31 @@ const OVERLAY_INFOS = [
 ];
 const PROVERBS_INFO = { key: "example:proverbs", pluginId: "example", name: "Proverbs (example)", label: "P", color: "#ffd966" };
 const dayOf = (i: number) => new Date((START + i * DAY) * 1000).toISOString().slice(0, 10);
+// The core's Options Levels (#192), listed while `levelsOn`, answering for the expiry asked.
+const LEVELS_INFO = {
+  key: "options-levels",
+  name: "Options Levels",
+  label: "OL",
+  color: "#26c6da",
+  kind: "levels",
+  parts: [
+    { id: "max-pain", name: "Max pain" },
+    { id: "implied-move", name: "Implied move" },
+  ],
+  choiceName: "Expiry",
+};
+const levelsAnswer = (choice: string | null) => ({
+  lines: [{ part: "max-pain", price: 10, title: "Max pain 10", color: "#e040fb" }],
+  bands: [{ part: "implied-move", halfWidth: choice === "2099-02-20" ? 2 : 0.5, title: "Implied move ±0.50 (11 straddle)" }],
+  choices: ["2099-01-16", "2099-02-20"],
+  choice: choice ?? "2099-01-16",
+  source: choice ? "plugin:tastytrade" : "nasdaq",
+  delayed: !choice,
+  notes: [],
+});
+const levelsCalls = () => fetchMock.mock.calls.map(([url]) => url as string).filter((u) => u.includes("/levels?"));
 const overlayServer = {
+  levelsOn: false,
   pluginOn: false,
   events: {} as Record<string, unknown[]>,
   failing: new Set<string>(),
@@ -168,7 +193,12 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     );
   }
   if (url === "/api/chart-overlays") {
-    return new Response(JSON.stringify({ overlays: [...OVERLAY_INFOS, ...(overlayServer.pluginOn ? [PROVERBS_INFO] : [])] }));
+    return new Response(
+      JSON.stringify({ overlays: [...OVERLAY_INFOS, ...(overlayServer.levelsOn ? [LEVELS_INFO] : []), ...(overlayServer.pluginOn ? [PROVERBS_INFO] : [])] })
+    );
+  }
+  if (url.startsWith("/api/chart-overlays/options-levels/levels?")) {
+    return new Response(JSON.stringify(levelsAnswer(new URL(url, "http://x").searchParams.get("choice"))));
   }
   if (url.startsWith("/api/chart-overlays/")) {
     const key = decodeURIComponent(url.split("/")[3]);
@@ -236,6 +266,7 @@ beforeEach(() => {
   indicatorServer.pluginOn = false;
   indicatorServer.cloudOn = false;
   overlayServer.pluginOn = false;
+  overlayServer.levelsOn = false;
   overlayServer.events = {};
   overlayServer.failing = new Set();
   indicatorServer.lookback = 200;
@@ -983,5 +1014,79 @@ describe("ChartWidget Chart Overlays (#164)", () => {
     await loaded();
     const menu = openMenu();
     await waitFor(() => expect(within(menu).getByText("unavailable").getAttribute("title")).toBe("SEC EDGAR is down"));
+  });
+});
+
+describe("ChartWidget Options Levels (#192)", () => {
+  const openMenu = () => {
+    fireEvent.click(screen.getByRole("button", { name: /^Overlays/ }));
+    return screen.getByRole("menu", { name: "Chart Overlays" });
+  };
+  /** The levels layer on the price series, and what it draws now. */
+  const levelsLayer = () => {
+    const layers = fake.chart.addSeries.mock.results.flatMap((r) =>
+      (r.value as { attachPrimitive: ReturnType<typeof vi.fn> }).attachPrimitive.mock.calls.map(([p]) => p).filter((p) => p instanceof LevelsLayer)
+    );
+    return layers.at(-1) as LevelsLayer | undefined;
+  };
+
+  it("is listed off by default, and once on draws max pain and the implied move about the last close, labelled with its source", async () => {
+    overlayServer.levelsOn = true;
+    show();
+    await loaded();
+    const menu = openMenu();
+    const item = await within(menu).findByRole("menuitemcheckbox", { name: /Options Levels/ });
+    expect(item.getAttribute("aria-checked")).toBe("false");
+    expect(levelsCalls()).toEqual([]);
+
+    fireEvent.click(item);
+    expect(saved()).toMatchObject({ overlays: ["earnings", "options-levels"] });
+    await waitFor(() => expect(levelsLayer()?.drawn().lines).toHaveLength(1));
+    expect(levelsCalls()).toEqual(["/api/chart-overlays/options-levels/levels?symbol=AAPL"]);
+    // The last drawn bar closes at 11.
+    expect(levelsLayer()?.drawn()).toEqual({
+      lines: [{ overlay: "options-levels", price: 10, title: "Max pain 10", color: "#e040fb" }],
+      bands: [{ overlay: "options-levels", from: 10.5, to: 11.5, title: "Implied move ±0.50 (11 straddle)", color: "#26c6da" }],
+    });
+    const legend = screen.getByTestId("chart-legend-levels");
+    expect(legend.textContent).toContain("2099-01-16");
+    expect(legend.textContent).toContain("Max pain 10");
+    expect(legend.textContent).toContain("from Nasdaq DELAYED");
+  });
+
+  it("switches each part on and off, and picks the expiry, saved with the widget", async () => {
+    overlayServer.levelsOn = true;
+    show({ overlays: ["options-levels"] });
+    await loaded();
+    await waitFor(() => expect(levelsLayer()?.drawn().bands).toHaveLength(1));
+    const menu = openMenu();
+    fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Max pain" }));
+    expect(saved()).toMatchObject({ overlaySettings: { "options-levels": { off: ["max-pain"] } } });
+    await waitFor(() => expect(levelsLayer()?.drawn().lines).toEqual([]));
+    expect(levelsLayer()?.drawn().bands).toHaveLength(1);
+    expect(screen.getByTestId("chart-legend-levels").textContent).not.toContain("Max pain");
+
+    const select = within(menu).getByRole("combobox", { name: "Options Levels expiry" }) as HTMLSelectElement;
+    expect([...select.options].map((o) => o.textContent)).toEqual(["Nearest (2099-01-16)", "2099-01-16", "2099-02-20"]);
+    fireEvent.change(select, { target: { value: "2099-02-20" } });
+    expect(saved()).toMatchObject({ overlaySettings: { "options-levels": { choice: "2099-02-20", off: ["max-pain"] } } });
+    await waitFor(() => expect(levelsLayer()?.drawn().bands[0]).toMatchObject({ from: 9, to: 13 }));
+    expect(levelsCalls().at(-1)).toBe("/api/chart-overlays/options-levels/levels?symbol=AAPL&choice=2099-02-20");
+    expect(screen.getByTestId("chart-legend-levels").textContent).toContain("from tastytrade REAL-TIME");
+
+    fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Max pain" }));
+    await waitFor(() => expect(levelsLayer()?.drawn().lines).toHaveLength(1));
+  });
+
+  it("comes back after a reload with the saved expiry and parts", async () => {
+    overlayServer.levelsOn = true;
+    show({ overlays: ["options-levels"], overlaySettings: { "options-levels": { choice: "2099-02-20", off: ["implied-move"] } } });
+    await loaded();
+    await waitFor(() => expect(levelsLayer()?.drawn().lines).toHaveLength(1));
+    expect(levelsLayer()?.drawn().bands).toEqual([]);
+    expect(levelsCalls()).toEqual(["/api/chart-overlays/options-levels/levels?symbol=AAPL&choice=2099-02-20"]);
+    const menu = openMenu();
+    expect(within(menu).getByRole("menuitemcheckbox", { name: "Implied move" }).getAttribute("aria-checked")).toBe("false");
+    expect((within(menu).getByRole("combobox", { name: "Options Levels expiry" }) as HTMLSelectElement).value).toBe("2099-02-20");
   });
 });

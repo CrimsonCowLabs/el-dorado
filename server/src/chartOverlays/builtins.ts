@@ -3,7 +3,12 @@
 // TradingView's next earnings date, SEC EDGAR's Form 4 filings, and the congress_trades table the
 // Congress ingest fills). They are registered through the same check as a Plugin's (registry.ts).
 // Where the data comes from is passed in (overlays.ts gives the live sources), so tests give theirs.
-import type { ChartOverlayEvent } from "@crimsoncowlabs/el-dorado-plugin-api";
+//
+// Options Levels (#192, ADR-0029) are the core's too: max pain and the implied move for one expiry,
+// worked out (optionsLevels/levels.ts) from the option chain the Market Data Source order serves,
+// drawn as levels rather than events.
+import type { ChartOverlayDefinition, ChartOverlayEvent, ChartOverlayLevels } from "@crimsoncowlabs/el-dorado-plugin-api";
+import { impliedMove, maxPain, type LevelsRow } from "../optionsLevels/levels.js";
 import { defineChartOverlay, type ChartOverlayRegistry } from "./registry.js";
 
 /** One reported quarter, as nasdaq.ts's earningsSurprise answers it. */
@@ -47,11 +52,26 @@ export type CongressTrade = {
   assetDescription: string;
 };
 
+/** One expiry's option chain, as routes/market.ts's getOptionChain answers it (#189). */
+export type OptionChain = {
+  underlyingPrice: number | null;
+  expirationDates: string[];
+  /** The expiry served; null when the symbol has no options. */
+  selectedDate: string | null;
+  calls: LevelsRow[];
+  puts: LevelsRow[];
+  /** `plugin:<id>`, `nasdaq` or `yahoo`. */
+  source: string;
+  delayed: boolean;
+};
+
 export type CoreOverlaySources = {
   earningsReports(symbol: string): Promise<EarningsReport[]>;
   nextEarnings(symbol: string): Promise<NextEarnings | null>;
   insiderTrades(symbol: string): Promise<InsiderTrade[]>;
   congressTrades(symbol: string): Promise<CongressTrade[]>;
+  /** The chain for an expiry, or the source's nearest without one. */
+  optionChain(symbol: string, expiry?: string): Promise<OptionChain>;
 };
 
 /** The chart's own up and down colours, for a buy and a sale. */
@@ -183,9 +203,47 @@ export async function congressEvents(sources: CoreOverlaySources, symbol: string
   });
 }
 
+/** The Options Levels' parts, as their menu lists them. */
+export const OPTIONS_LEVELS_PARTS = [
+  { id: "max-pain", name: "Max pain" },
+  { id: "implied-move", name: "Implied move" },
+] as const;
+export const OPTIONS_LEVELS_COLOR = "#26c6da";
+export const MAX_PAIN_COLOR = "#e040fb";
+
+const price = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+
+/**
+ * The Options Levels for one expiry, the picked one or the nearest: max pain as a line, and the
+ * implied move (the at-the-money straddle's mid) as a band about the last close. An expiry that
+ * has passed is dropped, so the nearest is answered rather than another source's stale chain. A
+ * level that can't be worked out from the chain is left out, with a note saying why.
+ */
+export async function optionsLevels(sources: CoreOverlaySources, symbol: string, choice?: string, today = newYorkDay(Date.now() / 1000)): Promise<ChartOverlayLevels> {
+  const expiry = choice !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(choice) && choice >= today ? choice : undefined;
+  const chain = await sources.optionChain(symbol, expiry);
+  const labelled = { source: chain.source, delayed: chain.delayed, choices: chain.expirationDates };
+  if (chain.selectedDate === null || (chain.calls.length === 0 && chain.puts.length === 0)) {
+    return { ...labelled, lines: [], bands: [], notes: [`No options are listed for ${symbol}.`] };
+  }
+  const on = chain.selectedDate;
+  const notes: string[] = [];
+  const pain = maxPain(chain);
+  if (!pain) notes.push(`Max pain unavailable: the ${on} chain has no open interest.`);
+  const move = impliedMove(chain);
+  if (!move) notes.push(`Implied move unavailable: no ${on} strike has a bid and an ask on both its call and its put.`);
+  return {
+    ...labelled,
+    choice: on,
+    lines: pain ? [{ part: "max-pain", price: pain.strike, title: `Max pain ${price(pain.strike)}`, color: MAX_PAIN_COLOR }] : [],
+    bands: move ? [{ part: "implied-move", halfWidth: move.move, title: `Implied move ±${move.move.toFixed(2)} (${price(move.strike)} straddle)` }] : [],
+    notes,
+  };
+}
+
 /** The core's own Chart Overlays, in the order the chart's menu lists them. */
 export function registerCoreChartOverlays(registry: ChartOverlayRegistry, sources: CoreOverlaySources): void {
-  const core = [
+  const core: ChartOverlayDefinition[] = [
     {
       id: "earnings",
       name: "Earnings",
@@ -209,6 +267,16 @@ export function registerCoreChartOverlays(registry: ChartOverlayRegistry, source
       label: "C",
       color: "#ba68c8",
       events: ({ symbol }: { symbol: string }) => congressEvents(sources, symbol),
+    },
+    {
+      id: "options-levels",
+      name: "Options Levels",
+      description: "Max pain and the implied move for one expiry, from the symbol's option chain.",
+      label: "OL",
+      color: OPTIONS_LEVELS_COLOR,
+      parts: OPTIONS_LEVELS_PARTS,
+      choiceName: "Expiry",
+      levels: ({ symbol, choice }) => optionsLevels(sources, symbol, choice),
     },
   ];
   for (const definition of core) {

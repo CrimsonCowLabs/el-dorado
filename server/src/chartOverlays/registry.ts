@@ -5,7 +5,16 @@
 //
 // A core Chart Overlay is known by its own id ("earnings"); a Plugin's by "<plugin id>:<id>", so
 // the two can never clash. A Plugin's is listed and asked only while its Plugin is switched on.
-import type { ChartOverlayDefinition, ChartOverlayEvent, ChartOverlayRequest } from "@crimsoncowlabs/el-dorado-plugin-api";
+//
+// A Chart Overlay marks events (`events`) or draws price levels (`levels`, #192), never both: the
+// core's Options Levels draw levels, in parts the User switches on and off.
+import type {
+  ChartOverlayDefinition,
+  ChartOverlayEvent,
+  ChartOverlayLevelsRequest,
+  ChartOverlayPart,
+  ChartOverlayRequest,
+} from "@crimsoncowlabs/el-dorado-plugin-api";
 
 /** The most events one answer may have. */
 export const MAX_OVERLAY_EVENTS = 1000;
@@ -13,6 +22,12 @@ export const MAX_OVERLAY_EVENTS = 1000;
 export const MAX_OVERLAY_TEXT = 200;
 /** The most detail lines an event keeps. */
 export const MAX_OVERLAY_DETAILS = 10;
+/** The most parts a levels Overlay declares, and lines, bands, choices and notes one answer may have. */
+export const MAX_OVERLAY_PARTS = 20;
+export const MAX_OVERLAY_LINES = 100;
+export const MAX_OVERLAY_BANDS = 20;
+export const MAX_OVERLAY_CHOICES = 200;
+export const MAX_OVERLAY_NOTES = 10;
 
 const ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const COLOR = /^#[0-9a-f]{6}$/i;
@@ -46,22 +61,44 @@ export function defineChartOverlay(given: ChartOverlayDefinition): ChartOverlayD
   // Typed for its callers; checked as whatever a Plugin really passed.
   const raw: unknown = given;
   if (!isObject(raw)) throw new Error("a Chart Overlay must be an object");
-  const { id, name, description, label, color, events } = raw;
+  const { id, name, description, label, color, events, levels, parts, choiceName } = raw;
   if (typeof id !== "string" || !ID.test(id)) throw new Error(`a Chart Overlay's id must be lower-case letters, digits and dashes (got ${JSON.stringify(id)})`);
   const where = `the Chart Overlay "${id}"`;
   if (!text(name)) throw new Error(`${where} needs a name`);
   if (description !== undefined && typeof description !== "string") throw new Error(`${where}'s description must be text`);
   if (!shortLabel(label)) throw new Error(`${where}'s label must be one or two characters`);
   if (typeof color !== "string" || !COLOR.test(color)) throw new Error(`${where}'s color must be #rrggbb`);
-  if (typeof events !== "function") throw new Error(`${where}'s events must be a function ({ symbol }) => events`);
-  return {
+  const common = {
     id,
     name: name as string,
     ...(typeof description === "string" && description !== "" && { description }),
     label: label as string,
     color: color.toLowerCase(),
+  };
+  if (levels === undefined) {
+    if (typeof events !== "function") throw new Error(`${where}'s events must be a function ({ symbol }) => events`);
+    if (parts !== undefined || choiceName !== undefined) throw new Error(`${where} has parts or a choiceName, which only a Chart Overlay with levels can have`);
     // Bound, so a class instance's method keeps its `this`, as a Market Data Source's does.
-    events: (events as ChartOverlayDefinition["events"]).bind(raw),
+    return { ...common, events: (events as NonNullable<ChartOverlayDefinition["events"]>).bind(raw) };
+  }
+  if (events !== undefined) throw new Error(`${where} has both events and levels; a Chart Overlay has one of them`);
+  if (typeof levels !== "function") throw new Error(`${where}'s levels must be a function ({ symbol, choice }) => levels`);
+  if (!Array.isArray(parts) || parts.length === 0 || parts.length > MAX_OVERLAY_PARTS) {
+    throw new Error(`${where} needs its parts: a list of 1 to ${MAX_OVERLAY_PARTS} { id, name }`);
+  }
+  const checkedParts: ChartOverlayPart[] = parts.map((part: unknown) => {
+    if (!isObject(part) || typeof part.id !== "string" || !ID.test(part.id) || !text(part.name)) {
+      throw new Error(`${where}'s parts must each be { id, name }, the id lower-case letters, digits and dashes`);
+    }
+    return { id: part.id, name: part.name };
+  });
+  if (new Set(checkedParts.map((p) => p.id)).size !== checkedParts.length) throw new Error(`${where}'s parts must each have their own id`);
+  if (choiceName !== undefined && !text(choiceName)) throw new Error(`${where}'s choiceName must be text`);
+  return {
+    ...common,
+    levels: (levels as NonNullable<ChartOverlayDefinition["levels"]>).bind(raw),
+    parts: checkedParts,
+    ...(typeof choiceName === "string" && { choiceName }),
   };
 }
 
@@ -96,6 +133,7 @@ function checkEvent(raw: unknown): CheckedOverlayEvent {
  * MAX_OVERLAY_EVENTS events, each the shape, throws, saying what was wrong, as does a throw.
  */
 export async function overlayEvents(definition: ChartOverlayDefinition, request: ChartOverlayRequest): Promise<CheckedOverlayEvent[]> {
+  if (!definition.events) throw new Error("it draws levels, not events");
   let answer: unknown;
   try {
     answer = await definition.events(request);
@@ -105,6 +143,86 @@ export async function overlayEvents(definition: ChartOverlayDefinition, request:
   if (!Array.isArray(answer)) throw new Error("its events must answer a list of events");
   if (answer.length > MAX_OVERLAY_EVENTS) throw new Error(`its events must answer at most ${MAX_OVERLAY_EVENTS} events`);
   return answer.map(checkEvent);
+}
+
+/** A Chart Overlay's levels as the chart is sent them: checked, every list there. */
+export type CheckedOverlayLevels = {
+  lines: Array<{ part: string; price: number; title: string; color?: string }>;
+  bands: Array<{ part: string; halfWidth: number; title: string; color?: string }>;
+  choices: string[];
+  choice?: string;
+  source?: string;
+  delayed?: boolean;
+  notes: string[];
+};
+
+const listOf = (v: unknown, what: string, max: number): unknown[] => {
+  if (v === undefined) return [];
+  if (!Array.isArray(v)) throw new Error(`its ${what} must be a list`);
+  if (v.length > max) throw new Error(`its levels must answer at most ${max} ${what}`);
+  return v;
+};
+
+/**
+ * One Chart Overlay's levels for a symbol, its answer checked: each line and band of a part the
+ * Overlay declared, at a finite price (a band's half-width positive), with a title. Anything else
+ * throws, saying what was wrong, as does a throw.
+ */
+export async function overlayLevels(definition: ChartOverlayDefinition, request: ChartOverlayLevelsRequest): Promise<CheckedOverlayLevels> {
+  if (!definition.levels) throw new Error("it marks events, not levels");
+  let answer: unknown;
+  try {
+    answer = await definition.levels(request);
+  } catch (err) {
+    throw new Error(`its levels failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (!isObject(answer)) throw new Error("its levels must answer { lines, bands }");
+  const parts = new Set((definition.parts ?? []).map((p) => p.id));
+  const partOf = (v: unknown) => {
+    if (typeof v !== "string" || !parts.has(v)) throw new Error(`each line and band must name one of its parts (got ${JSON.stringify(v)})`);
+    return v;
+  };
+  const colorOf = (v: unknown) => {
+    if (v === undefined) return {};
+    if (typeof v !== "string" || !COLOR.test(v)) throw new Error("a line's or band's color must be #rrggbb");
+    return { color: v.toLowerCase() };
+  };
+  const titleOf = (v: unknown) => {
+    if (!text(v)) throw new Error("each line and band needs a title");
+    return cut(v);
+  };
+  if (answer.lines === undefined) throw new Error("its levels must answer a list of lines");
+  const lines = listOf(answer.lines, "lines", MAX_OVERLAY_LINES).map((raw) => {
+    if (!isObject(raw) || typeof raw.price !== "number" || !Number.isFinite(raw.price)) throw new Error("each line needs a price");
+    return { part: partOf(raw.part), price: raw.price, title: titleOf(raw.title), ...colorOf(raw.color) };
+  });
+  const bands = listOf(answer.bands, "bands", MAX_OVERLAY_BANDS).map((raw) => {
+    if (!isObject(raw) || typeof raw.halfWidth !== "number" || !Number.isFinite(raw.halfWidth) || raw.halfWidth <= 0) {
+      throw new Error("each band needs a positive halfWidth");
+    }
+    return { part: partOf(raw.part), halfWidth: raw.halfWidth, title: titleOf(raw.title), ...colorOf(raw.color) };
+  });
+  const choices = listOf(answer.choices, "choices", MAX_OVERLAY_CHOICES).map((c) => {
+    if (!text(c)) throw new Error("its choices must be text");
+    return cut(c);
+  });
+  const { choice, source, delayed } = answer;
+  if (choice !== undefined && !text(choice)) throw new Error("its choice must be text");
+  if (source !== undefined && !text(source)) throw new Error("its source must be text");
+  if (delayed !== undefined && typeof delayed !== "boolean") throw new Error("its delayed must be true or false");
+  const notes = listOf(answer.notes, "notes", MAX_OVERLAY_NOTES).map((n) => {
+    if (!text(n)) throw new Error("its notes must be text");
+    return cut(n);
+  });
+  return {
+    lines,
+    bands,
+    choices,
+    ...(typeof choice === "string" && { choice: cut(choice) }),
+    ...(typeof source === "string" && { source: cut(source) }),
+    ...(typeof delayed === "boolean" && { delayed }),
+    notes,
+  };
 }
 
 /** A registered Chart Overlay. */

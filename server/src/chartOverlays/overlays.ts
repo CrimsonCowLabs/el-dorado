@@ -7,7 +7,7 @@ import { db } from "../db.js";
 import * as nasdaq from "../providers/nasdaq.js";
 import * as secedgar from "../providers/secedgar.js";
 import * as tradingview from "../providers/tradingview.js";
-import { buildCongressTradesQuery, toCongressTradeDto, type CongressTradeRow } from "../routes/market.js";
+import { buildCongressTradesQuery, getOptionChain, toCongressTradeDto, type CongressTradeRow } from "../routes/market.js";
 import { registerCoreChartOverlays, type CoreOverlaySources } from "./builtins.js";
 import { createChartOverlayRegistry } from "./registry.js";
 
@@ -24,6 +24,8 @@ export const liveOverlaySources: CoreOverlaySources = {
     const { sql, params } = buildCongressTradesQuery({ chamber: null, transactionType: null, from: null, to: null, ticker: symbol });
     return (db.prepare(sql).all(...params) as CongressTradeRow[]).map(toCongressTradeDto);
   },
+  // The Options widget's chain (GET /api/options/:symbol), through the Market Data Source order (#189).
+  optionChain: (symbol, expiry) => getOptionChain(symbol, expiry),
 };
 
 export const chartOverlayRegistry = createChartOverlayRegistry();

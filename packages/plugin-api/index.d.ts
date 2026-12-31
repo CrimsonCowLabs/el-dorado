@@ -145,6 +145,10 @@
 // events from a source other than Price Bars (earnings dates, insider or Congress trades) that
 // the chart marks at their time, with details on hover or tap. The core's own (earnings, insider
 // and Congress trades) are registered the same way. A required member, like `registerIndicator`.
+// 2.12.0 also lets a Chart Overlay draw price levels instead of marking events (`levels`, #192,
+// ADR-0029): lines at a price and bands about the last close, in parts the User switches on and
+// off, with one setting picked from a list the answer gives (the Options Levels' expiry), and the
+// source the levels came from and whether it is delayed.
 // 2.12.0 also makes a Market Data Source's `optionChains` a required member (#189, ADR-0029): every
 // source answers option chains, the core reads a symbol's chain for an expiry through the Market
 // Data Source order like any other market data, and Nasdaq and Yahoo are the free fallbacks after
@@ -811,11 +815,92 @@ export interface ChartOverlayDefinition {
   name: string;
   /** One plain-text line for the menu. */
   description?: string;
-  /** One or two characters drawn in its markers: "E". */
+  /** One or two characters drawn in its markers, and beside its name in the menu: "E". */
   label: string;
-  /** Its markers' colour, `#rrggbb`. */
+  /** Its markers' colour, and its levels' unless they name their own, `#rrggbb`. */
   color: string;
-  events(request: ChartOverlayRequest): readonly ChartOverlayEvent[] | Promise<readonly ChartOverlayEvent[]>;
+  /** Its events for a symbol. A Chart Overlay has exactly one of `events` and `levels`. */
+  events?(request: ChartOverlayRequest): readonly ChartOverlayEvent[] | Promise<readonly ChartOverlayEvent[]>;
+  /**
+   * Its price levels for a symbol (Plugin API 2.12.0, #192, ADR-0029), drawn across the price pane
+   * in place of event markers, as the core's Options Levels are. It may be async, runs for the User
+   * whose chart asked, and one that throws or answers anything but the shape is an error beside the
+   * Overlay's name in the menu. A Chart Overlay with `levels` must declare its `parts`.
+   */
+  levels?(request: ChartOverlayLevelsRequest): ChartOverlayLevels | Promise<ChartOverlayLevels>;
+  /**
+   * With `levels`: the parts the User can switch on and off, each on to start with, in the
+   * order the menu lists them. At least one, at most 20, each `id` lower-case letters, digits and
+   * dashes, unique here. Every line and band names the part it belongs to.
+   */
+  parts?: readonly ChartOverlayPart[];
+  /**
+   * With `levels`: the name of the one setting the User picks from the list each answer gives
+   * (`ChartOverlayLevels.choices`), such as "Expiry". Left out, the Overlay has no such setting.
+   */
+  choiceName?: string;
+}
+
+/** One part of a Chart Overlay's levels the User can switch on and off: { id: "max-pain", name: "Max pain" }. */
+export interface ChartOverlayPart {
+  id: string;
+  name: string;
+}
+
+/** What a Chart Overlay's `levels` is asked for: one symbol's levels, at the setting picked. */
+export interface ChartOverlayLevelsRequest {
+  /** Upper-case, as the chart shows it: "AAPL". */
+  symbol: string;
+  /**
+   * The value the User picked for the Overlay's `choiceName` setting (an expiry, `2027-01-15`),
+   * or none for its default. It may be one an earlier answer listed that is no longer offered
+   * (an expiry that has passed): answer for the default then, and say which in `choice`.
+   */
+  choice?: string;
+}
+
+/** A line across the price pane at one price, such as max pain. */
+export interface ChartOverlayLine {
+  /** The id of the part it belongs to. */
+  part: string;
+  price: number;
+  /** Drawn beside the line: "Max pain 185". At most 200 characters. */
+  title: string;
+  /** `#rrggbb`, in place of the Overlay's `color`. */
+  color?: string;
+}
+
+/**
+ * A band across the price pane `halfWidth` above and below the last close the chart shows, such as
+ * the implied move: it follows the chart's last bar, so it is drawn about the price the User sees.
+ */
+export interface ChartOverlayBand {
+  part: string;
+  /** How far the band reaches above and below the last close, a positive price difference. */
+  halfWidth: number;
+  /** Drawn beside the band: "Implied move ±5.50". At most 200 characters. */
+  title: string;
+  color?: string;
+}
+
+/** A Chart Overlay's levels for a symbol. */
+export interface ChartOverlayLevels {
+  /** At most 100. */
+  lines: readonly ChartOverlayLine[];
+  /** At most 20. */
+  bands?: readonly ChartOverlayBand[];
+  /** With `choiceName`: the values the User can pick for this symbol, at most 200, and the one answered for. */
+  choices?: readonly string[];
+  choice?: string;
+  /**
+   * Where the levels came from, as an option chain names its source: `plugin:<id>` for a Plugin's
+   * Market Data Source, `nasdaq` or `yahoo` for a free fallback. The chart labels the levels with it.
+   */
+  source?: string;
+  /** Whether what they were worked out from lags the market. Only `false` is labelled real-time. */
+  delayed?: boolean;
+  /** Plain-text lines on why a part has nothing to draw: "Max pain unavailable: no open interest". At most 10. */
+  notes?: readonly string[];
 }
 
 // ---------------------------------------------------------------------------------------

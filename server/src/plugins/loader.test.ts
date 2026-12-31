@@ -1466,11 +1466,11 @@ describe("registerChartOverlay", () => {
   it("adds each one as <plugin id>:<id>, after the core's, listed only while the plugin is on", async () => {
     setSettingsStore(memorySettingsStore(new Map()));
     const chartOverlays = createChartOverlayRegistry();
-    registerCoreChartOverlays(chartOverlays, { earningsReports: async () => [], nextEarnings: async () => null, insiderTrades: async () => [], congressTrades: async () => [] });
+    registerCoreChartOverlays(chartOverlays, { earningsReports: async () => [], nextEarnings: async () => null, insiderTrades: async () => [], congressTrades: async () => [], optionChain: async () => { throw new Error("no chains here"); } });
     const { result, log } = load(chartOverlays, { ex: withOverlays(splits) });
     await result;
     expect(log).not.toHaveBeenCalled();
-    expect(chartOverlays.list().map((o) => o.key)).toEqual(["earnings", "insider", "congress", "ex:splits"]);
+    expect(chartOverlays.list().map((o) => o.key)).toEqual(["earnings", "insider", "congress", "options-levels", "ex:splits"]);
     expect(chartOverlays.get("ex:splits")).toMatchObject({ pluginId: "ex", definition: { name: "Splits", label: "S" } });
 
     setPluginEnabled("ex", false);

@@ -42,16 +42,35 @@ async function call(registry: ChartOverlayRegistry, path: string, user = { id: 7
   }
 }
 
+// A chain with open interest and both sides priced at 100 and 110, nearest expiry 2099-01-16.
+const CHAIN = {
+  underlyingPrice: 104,
+  expirationDates: ["2099-01-16", "2099-02-20"],
+  selectedDate: "2099-01-16",
+  calls: [
+    { strike: 100, bid: 5, ask: 5.2, openInterest: 10 },
+    { strike: 110, bid: 1, ask: 1.2, openInterest: 50 },
+  ],
+  puts: [
+    { strike: 100, bid: 1.9, ask: 2.1, openInterest: 40 },
+    { strike: 110, bid: 7, ask: 7.4, openInterest: 5 },
+  ],
+  source: "plugin:tastytrade",
+  delayed: false,
+};
+
 function withCore() {
   const registry = createChartOverlayRegistry();
   const insiderTrades = vi.fn(async (_symbol: string) => [] as never[]);
+  const optionChain = vi.fn(async (_symbol: string, expiry?: string) => ({ ...CHAIN, selectedDate: expiry ?? CHAIN.selectedDate }));
   registerCoreChartOverlays(registry, {
     earningsReports: async () => [{ fiscalQtrEnd: "Sep 2026", dateReported: Date.parse("2026-10-29T00:00:00Z") / 1000, eps: 1, consensusForecast: 1, surprisePercent: 0 }],
     nextEarnings: async () => null,
     insiderTrades,
     congressTrades: async () => [],
+    optionChain,
   });
-  return { registry, insiderTrades };
+  return { registry, insiderTrades, optionChain };
 }
 
 function withPlugin(registry: ChartOverlayRegistry, on: { value: boolean }, events: () => unknown) {
@@ -70,13 +89,65 @@ describe("GET /api/chart-overlays", () => {
     withPlugin(registry, on, () => []);
     const { body } = await call(registry, "/");
     expect(body.overlays).toEqual([
-      { key: "earnings", name: "Earnings", description: expect.any(String), label: "E", color: "#ffb020" },
-      { key: "insider", name: "Insider trades", description: expect.any(String), label: "I", color: "#4fc3f7" },
-      { key: "congress", name: "Congress trades", description: expect.any(String), label: "C", color: "#ba68c8" },
-      { key: "example:proverbs", pluginId: "example", name: "Proverbs", label: "P", color: "#ffd966" },
+      { key: "earnings", name: "Earnings", description: expect.any(String), label: "E", color: "#ffb020", kind: "events" },
+      { key: "insider", name: "Insider trades", description: expect.any(String), label: "I", color: "#4fc3f7", kind: "events" },
+      { key: "congress", name: "Congress trades", description: expect.any(String), label: "C", color: "#ba68c8", kind: "events" },
+      {
+        key: "options-levels",
+        name: "Options Levels",
+        description: expect.any(String),
+        label: "OL",
+        color: "#26c6da",
+        kind: "levels",
+        parts: [
+          { id: "max-pain", name: "Max pain" },
+          { id: "implied-move", name: "Implied move" },
+        ],
+        choiceName: "Expiry",
+      },
+      { key: "example:proverbs", pluginId: "example", name: "Proverbs", label: "P", color: "#ffd966", kind: "events" },
     ]);
     on.value = false;
-    expect((await call(registry, "/")).body.overlays.map((o: { key: string }) => o.key)).toEqual(["earnings", "insider", "congress"]);
+    expect((await call(registry, "/")).body.overlays.map((o: { key: string }) => o.key)).toEqual(["earnings", "insider", "congress", "options-levels"]);
+  });
+});
+
+describe("GET /api/chart-overlays/:key/levels (#192)", () => {
+  it("answers the Options Levels for the nearest expiry, labelled with the chain's source", async () => {
+    const { registry, optionChain } = withCore();
+    const { status, body } = await call(registry, "/options-levels/levels?symbol=aapl");
+    expect(status).toBe(200);
+    // Max pain: at 100 the 110 puts pay 5×10 = 50, at 110 the 100 calls pay 10×10 = 100.
+    // The straddle nearest 104 is at 100: 5.1 + 2.0.
+    expect(body).toEqual({
+      lines: [{ part: "max-pain", price: 100, title: "Max pain 100", color: "#e040fb" }],
+      bands: [{ part: "implied-move", halfWidth: expect.closeTo(7.1, 6), title: "Implied move ±7.10 (100 straddle)" }],
+      choices: ["2099-01-16", "2099-02-20"],
+      choice: "2099-01-16",
+      source: "plugin:tastytrade",
+      delayed: false,
+      notes: [],
+    });
+    expect(optionChain).toHaveBeenCalledWith("AAPL", undefined);
+  });
+
+  it("asks for the expiry picked", async () => {
+    const { registry, optionChain } = withCore();
+    const { body } = await call(registry, "/options-levels/levels?symbol=AAPL&choice=2099-02-20");
+    expect(body.choice).toBe("2099-02-20");
+    expect(optionChain).toHaveBeenCalledWith("AAPL", "2099-02-20");
+  });
+
+  it("is 400 for one that marks events, and events are 400 for one that draws levels", async () => {
+    const { registry } = withCore();
+    expect((await call(registry, "/earnings/levels?symbol=AAPL")).status).toBe(400);
+    expect((await call(registry, "/options-levels/events?symbol=AAPL")).status).toBe(400);
+  });
+
+  it("is 502 with the reason when the chain can't be had", async () => {
+    const { registry, optionChain } = withCore();
+    optionChain.mockRejectedValueOnce(new Error("every source failed"));
+    expect(await call(registry, "/options-levels/levels?symbol=AAPL")).toEqual({ status: 502, body: { error: "its levels failed: every source failed" } });
   });
 });
 

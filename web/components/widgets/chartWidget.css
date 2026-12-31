@@ -542,6 +542,25 @@
 .chart-widget .chart-overlays-error {
   font-size: 11px;
 }
+/* A levels Overlay that is on (#192): its setting and its parts, under its name. */
+.chart-widget .chart-overlays-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px 3px 32px;
+  color: var(--cw-muted);
+}
+.chart-widget .chart-overlays-choice .chart-select {
+  flex: 1;
+  min-width: 0;
+}
+.chart-widget .chart-overlays-part {
+  padding-left: 32px;
+}
+/* A levels Overlay's row in the legend (#192): what it drew, and its source. */
+.chart-widget .chart-legend-levels .chart-legend-note {
+  color: var(--cw-muted);
+}
 
 /* A Chart Overlay marker's events (#164), over the marker. */
 .chart-widget .chart-overlay-tip {

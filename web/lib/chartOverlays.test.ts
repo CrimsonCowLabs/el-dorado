@@ -4,8 +4,8 @@ import type { ChartOverlayEvent, ChartOverlayInfo } from "./chartOverlaysApi";
 
 // #164: a Chart Overlay's events land on the bar that holds them at every Bar Interval.
 
-const EARNINGS: ChartOverlayInfo = { key: "earnings", name: "Earnings", label: "E", color: "#ffb020" };
-const INSIDER: ChartOverlayInfo = { key: "insider", name: "Insider trades", label: "I", color: "#4fc3f7" };
+const EARNINGS: ChartOverlayInfo = { key: "earnings", name: "Earnings", label: "E", color: "#ffb020", kind: "events" };
+const INSIDER: ChartOverlayInfo = { key: "insider", name: "Insider trades", label: "I", color: "#4fc3f7", kind: "events" };
 
 const at = (iso: string) => Date.parse(iso) / 1000;
 const MINUTE = 60;

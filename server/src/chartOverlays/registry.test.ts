@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChartOverlayDefinition } from "@crimsoncowlabs/el-dorado-plugin-api";
-import { createChartOverlayRegistry, defineChartOverlay, MAX_OVERLAY_EVENTS, overlayEvents } from "./registry.js";
+import { createChartOverlayRegistry, defineChartOverlay, MAX_OVERLAY_EVENTS, MAX_OVERLAY_LINES, overlayEvents, overlayLevels } from "./registry.js";
 
 // #164: the check every Chart Overlay passes, the core's and a Plugin's, and the check on the
 // events it answers. The loader's tests cover a bad definition failing its Plugin.
@@ -131,5 +131,82 @@ describe("createChartOverlayRegistry", () => {
     const entry = { key: "earnings", enabled: () => true, definition: defineChartOverlay(base) };
     registry.register(entry);
     expect(() => registry.register(entry)).toThrow('the Chart Overlay "earnings" is already registered');
+  });
+});
+
+// #192: a Chart Overlay that draws price levels, in parts, in place of marking events.
+describe("a levels Chart Overlay", () => {
+  const { events: _events, ...noEvents } = base;
+  const levelsBase: ChartOverlayDefinition = {
+    ...noEvents,
+    id: "pivots",
+    parts: [
+      { id: "pivot", name: "Pivot" },
+      { id: "range", name: "Range" },
+    ],
+    choiceName: "Period",
+    levels: () => ({ lines: [] }),
+  };
+  const answering = (answer: unknown) => defineChartOverlay({ ...levelsBase, levels: async () => answer as never });
+
+  it("is checked and copied with its parts and choice name", () => {
+    expect(defineChartOverlay(levelsBase)).toMatchObject({ id: "pivots", parts: levelsBase.parts, choiceName: "Period" });
+  });
+
+  it.each([
+    [{ ...levelsBase, events: base.events }, /has both events and levels/],
+    [{ ...levelsBase, levels: 3 }, /levels must be a function/],
+    [{ ...levelsBase, parts: undefined }, /needs its parts/],
+    [{ ...levelsBase, parts: [] }, /needs its parts/],
+    [{ ...levelsBase, parts: [{ id: "Bad", name: "Bad" }] }, /parts must each be \{ id, name \}/],
+    [{ ...levelsBase, parts: [{ id: "a", name: "A" }, { id: "a", name: "B" }] }, /parts must each have their own id/],
+    [{ ...levelsBase, choiceName: "" }, /choiceName must be text/],
+    [{ ...base, parts: levelsBase.parts }, /only a Chart Overlay with levels can have/],
+  ])("refuses %o", (definition, message) => {
+    expect(() => defineChartOverlay(definition as never)).toThrow(message);
+  });
+
+  it("answers its levels checked, every list there", async () => {
+    const levels = await overlayLevels(
+      answering({
+        lines: [{ part: "pivot", price: 101.5, title: "Pivot", color: "#FF0000" }],
+        bands: [{ part: "range", halfWidth: 2, title: "Range" }],
+        choices: ["day", "week"],
+        choice: "day",
+        source: "nasdaq",
+        delayed: true,
+      }),
+      { symbol: "AAPL" }
+    );
+    expect(levels).toEqual({
+      lines: [{ part: "pivot", price: 101.5, title: "Pivot", color: "#ff0000" }],
+      bands: [{ part: "range", halfWidth: 2, title: "Range" }],
+      choices: ["day", "week"],
+      choice: "day",
+      source: "nasdaq",
+      delayed: true,
+      notes: [],
+    });
+    expect(await overlayLevels(answering({ lines: [] }), { symbol: "AAPL" })).toEqual({ lines: [], bands: [], choices: [], notes: [] });
+  });
+
+  it.each([
+    [null, /must answer \{ lines, bands \}/],
+    [{}, /must answer a list of lines/],
+    [{ lines: [{ part: "other", price: 1, title: "X" }] }, /must name one of its parts/],
+    [{ lines: [{ part: "pivot", price: Number.NaN, title: "X" }] }, /each line needs a price/],
+    [{ lines: [{ part: "pivot", price: 1, title: "" }] }, /needs a title/],
+    [{ lines: [], bands: [{ part: "range", halfWidth: 0, title: "X" }] }, /positive halfWidth/],
+    [{ lines: [], delayed: "yes" }, /delayed must be true or false/],
+    [{ lines: Array.from({ length: MAX_OVERLAY_LINES + 1 }, () => ({ part: "pivot", price: 1, title: "X" })) }, /at most 100 lines/],
+  ])("refuses the answer %o", async (answer, message) => {
+    await expect(overlayLevels(answering(answer), { symbol: "AAPL" })).rejects.toThrow(message);
+  });
+
+  it("says a throw is its levels failing, and that it has no events", async () => {
+    const failing = defineChartOverlay({ ...levelsBase, levels: () => { throw new Error("down"); } });
+    await expect(overlayLevels(failing, { symbol: "AAPL" })).rejects.toThrow("its levels failed: down");
+    await expect(overlayEvents(failing, { symbol: "AAPL" })).rejects.toThrow("it draws levels, not events");
+    await expect(overlayLevels(defineChartOverlay(base), { symbol: "AAPL" })).rejects.toThrow("it marks events, not levels");
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { BUY_COLOR, registerCoreChartOverlays, SELL_COLOR, newYorkDay, type CoreOverlaySources } from "./builtins.js";
-import { createChartOverlayRegistry, overlayEvents } from "./registry.js";
+import { BUY_COLOR, optionsLevels, registerCoreChartOverlays, SELL_COLOR, newYorkDay, type CoreOverlaySources, type OptionChain } from "./builtins.js";
+import { createChartOverlayRegistry, overlayEvents, overlayLevels } from "./registry.js";
 
 // #164: the core's Chart Overlays, from data the Free Core already fetches, given here as fakes.
 
@@ -9,6 +9,7 @@ const sources = (over: Partial<CoreOverlaySources> = {}): CoreOverlaySources => 
   nextEarnings: async () => null,
   insiderTrades: async () => [],
   congressTrades: async () => [],
+  optionChain: async () => ({ underlyingPrice: null, expirationDates: [], selectedDate: null, calls: [], puts: [], source: "nasdaq", delayed: true }),
   ...over,
 });
 
@@ -22,12 +23,13 @@ function core(given: CoreOverlaySources) {
 const UTC = (day: string) => Date.parse(`${day}T00:00:00Z`) / 1000;
 
 describe("the core's Chart Overlays", () => {
-  it("are earnings, insider trades and Congress trades, in that order", () => {
+  it("are earnings, insider trades, Congress trades and Options Levels, in that order", () => {
     const { registry } = core(sources());
     expect(registry.list().map((o) => [o.key, o.definition.label, o.pluginId])).toEqual([
       ["earnings", "E", undefined],
       ["insider", "I", undefined],
       ["congress", "C", undefined],
+      ["options-levels", "OL", undefined],
     ]);
   });
 
@@ -156,6 +158,76 @@ describe("Congress trades", () => {
       },
     ]);
     expect(congressTrades).toHaveBeenCalledWith("AAPL");
+  });
+});
+
+describe("Options Levels (#192)", () => {
+  const chain = (over: Partial<OptionChain> = {}): OptionChain => ({
+    underlyingPrice: 101,
+    expirationDates: ["2027-01-08", "2027-01-15"],
+    selectedDate: "2027-01-08",
+    calls: [
+      { strike: 100, bid: 2.9, ask: 3.1, openInterest: 100 },
+      { strike: 105, bid: 1, ask: 1.2, openInterest: 300 },
+    ],
+    puts: [
+      { strike: 100, bid: 1.9, ask: 2.1, openInterest: 400 },
+      { strike: 105, bid: 4.8, ask: 5, openInterest: 50 },
+    ],
+    source: "nasdaq",
+    delayed: true,
+    ...over,
+  });
+  const TODAY = "2027-01-04";
+
+  it("draws max pain as a line and the implied move as a band, with the expiry and its source", async () => {
+    const optionChain = vi.fn(async () => chain());
+    // At 100 the 105 puts pay 50×5 = 250; at 105 the 100 calls pay 100×5 = 500.
+    expect(await optionsLevels(sources({ optionChain }), "AAPL", undefined, TODAY)).toEqual({
+      source: "nasdaq",
+      delayed: true,
+      choices: ["2027-01-08", "2027-01-15"],
+      choice: "2027-01-08",
+      lines: [{ part: "max-pain", price: 100, title: "Max pain 100", color: "#e040fb" }],
+      bands: [{ part: "implied-move", halfWidth: 5, title: "Implied move ±5.00 (100 straddle)" }],
+      notes: [],
+    });
+    expect(optionChain).toHaveBeenCalledWith("AAPL", undefined);
+  });
+
+  it("asks for the expiry picked, and for the nearest once it has passed", async () => {
+    const optionChain = vi.fn(async (_symbol: string, expiry?: string) => chain({ selectedDate: expiry ?? "2027-01-08" }));
+    expect((await optionsLevels(sources({ optionChain }), "AAPL", "2027-01-15", TODAY)).choice).toBe("2027-01-15");
+    expect(optionChain).toHaveBeenLastCalledWith("AAPL", "2027-01-15");
+    expect((await optionsLevels(sources({ optionChain }), "AAPL", "2027-01-01", TODAY)).choice).toBe("2027-01-08");
+    expect(optionChain).toHaveBeenLastCalledWith("AAPL", undefined);
+    await optionsLevels(sources({ optionChain }), "AAPL", "next friday", TODAY);
+    expect(optionChain).toHaveBeenLastCalledWith("AAPL", undefined);
+  });
+
+  it("says why a level is left out rather than guess it", async () => {
+    const bare = (rows: OptionChain["calls"]) => rows.map((r) => ({ strike: r.strike, openInterest: null, bid: null, ask: r.ask }));
+    const c = chain();
+    const levels = await optionsLevels(sources({ optionChain: async () => chain({ calls: bare(c.calls), puts: bare(c.puts) }) }), "AAPL", undefined, TODAY);
+    expect(levels.lines).toEqual([]);
+    expect(levels.bands).toEqual([]);
+    expect(levels.notes).toEqual([
+      "Max pain unavailable: the 2027-01-08 chain has no open interest.",
+      "Implied move unavailable: no 2027-01-08 strike has a bid and an ask on both its call and its put.",
+    ]);
+  });
+
+  it("says so for a symbol with no options", async () => {
+    const none = chain({ expirationDates: [], selectedDate: null, calls: [], puts: [] });
+    const levels = await optionsLevels(sources({ optionChain: async () => none }), "BRK.A", undefined, TODAY);
+    expect(levels).toMatchObject({ lines: [], bands: [], choices: [], notes: ["No options are listed for BRK.A."] });
+    expect(levels.choice).toBeUndefined();
+  });
+
+  it("passes the registry's check", async () => {
+    const { registry } = core(sources({ optionChain: async () => chain({ source: "plugin:tastytrade", delayed: false }) }));
+    const checked = await overlayLevels(registry.get("options-levels")!.definition, { symbol: "AAPL", choice: "2099-01-08" });
+    expect(checked).toMatchObject({ source: "plugin:tastytrade", delayed: false, lines: [{ part: "max-pain" }], bands: [{ part: "implied-move" }] });
   });
 });
 

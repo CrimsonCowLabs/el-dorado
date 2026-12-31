@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiGet, fmt, fmtBig } from "../../lib/api";
+import { delayedLabel, optionChainSourceName } from "../../lib/optionChainSource";
 import { useWidgetSymbol, type WidgetInstance } from "../../store/terminal";
 import OptionsSessionStatus from "../OptionsSessionStatus";
 
@@ -20,14 +21,6 @@ type Chain = {
   // `plugin:<id>`, or a free fallback, `nasdaq` or `yahoo`; and whether its prices lag.
   source: string; delayed: boolean;
 };
-
-const FALLBACK_SOURCE_NAMES: Record<string, string> = { nasdaq: "Nasdaq", yahoo: "Yahoo" };
-
-/** A chain's source as the widget names it: a Plugin's id, or a free fallback's name. */
-function sourceName(source: string): string {
-  if (source.startsWith("plugin:")) return source.slice("plugin:".length);
-  return FALLBACK_SOURCE_NAMES[source] ?? source;
-}
 
 /** Whether the chain carries greeks from its source, so the widget shows them. */
 function hasGreeks(chain: Chain): boolean {
@@ -121,13 +114,8 @@ export default function OptionsWidget({ widget }: { widget: WidgetInstance }) {
         </select>
         <span className="ml-auto" data-testid="option-chain-source">
           <span className="dim">from </span>
-          {sourceName(data.source)}{" "}
-          <span
-            className={data.delayed ? "amber" : "up"}
-            title={data.delayed ? "Prices may lag the market." : "Prices are real-time."}
-          >
-            {data.delayed ? "DELAYED" : "REAL-TIME"}
-          </span>
+          {optionChainSourceName(data.source)}{" "}
+          <DelayedTag delayed={data.delayed} />
         </span>
         <span className="ml-2">
           <OptionsSessionStatus underlying={data.symbol || symbol} />
@@ -160,5 +148,15 @@ export default function OptionsWidget({ widget }: { widget: WidgetInstance }) {
         </tbody>
       </table>
     </div>
+  );
+}
+
+/** A chain's DELAYED or REAL-TIME tag. */
+function DelayedTag({ delayed }: { delayed: boolean }) {
+  const label = delayedLabel(delayed);
+  return (
+    <span className={label.delayed ? "amber" : "up"} title={label.title}>
+      {label.text}
+    </span>
   );
 }

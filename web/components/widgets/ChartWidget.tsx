@@ -26,7 +26,9 @@ import { fmt, fmtBig, type Candle } from "../../lib/api";
 import { alignCloses, baseClose, baseIndex, compareColor, comparisonLine, formatPercent, MAX_COMPARED, percentFrom } from "../../lib/chartCompare";
 import { chartFreshnessState, type FreshnessState } from "../../lib/chartFreshness";
 import { MARKER_TOLERANCE, markerAt, MAX_SHOWN_EVENTS, placeOverlayEvents, type MarkerSpot, type OverlayEvents } from "../../lib/chartOverlays";
-import { fetchChartOverlays, fetchOverlayEvents, type ChartOverlayEvent } from "../../lib/chartOverlaysApi";
+import { fetchChartOverlays, fetchOverlayEvents, fetchOverlayLevels, type ChartOverlayEvent, type ChartOverlayLevels } from "../../lib/chartOverlaysApi";
+import { drawnLevels, mergeLevels } from "../../lib/chartLevels";
+import { delayedLabel, optionChainSourceName } from "../../lib/optionChainSource";
 import {
   barsFingerprint,
   calculationBars,
@@ -79,7 +81,10 @@ import {
   removeCompare,
   removeIndicator,
   requestedInterval,
+  overlaySettings,
+  setOverlayChoice,
   toggleOverlay,
+  toggleOverlayPart,
   updateIndicator,
   WINDOW_INTERVAL,
   type ChartState,
@@ -117,6 +122,7 @@ import ChartDrawingsToolbar from "./ChartDrawingsToolbar";
 import { ColumnsSeries, HighLowSeries } from "./chartCustomSeries";
 import { FillLayer } from "./chartFillLayer";
 import ChartIndicatorsDialog from "./ChartIndicatorsDialog";
+import { LevelsLayer } from "./chartLevelsLayer";
 import { OverlayLayer } from "./chartOverlayLayer";
 import ChartOverlaysMenu from "./ChartOverlaysMenu";
 import { ProfileLayer } from "./chartProfileLayer";
@@ -732,11 +738,14 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     staleTime: 30_000,
     refetchInterval: 60_000,
   });
-  // The ones turned on that are registered now, in the order they were turned on: their rows.
-  const shownOverlays = useMemo(
+  // The ones turned on that are registered now, in the order they were turned on: their rows. A
+  // levels Overlay (#192) takes no row; it draws its lines and bands across the pane instead.
+  const onOverlays = useMemo(
     () => state.overlays.flatMap((key) => overlayInfos?.find((i) => i.key === key) ?? []),
     [state.overlays, overlayInfos]
   );
+  const shownOverlays = useMemo(() => onOverlays.filter((i) => i.kind !== "levels"), [onOverlays]);
+  const levelOverlays = useMemo(() => onOverlays.filter((i) => i.kind === "levels"), [onOverlays]);
   const overlayResults = useQueries({
     combine: combineOverlayResults,
     queries: shownOverlays.map((info) => ({
@@ -754,14 +763,53 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     const now = replay.mode === "replaying" ? replay.until : Date.now() / 1000;
     return placeOverlayEvents(shown, drawn.map((c) => c.time), now);
   }, [shownOverlays, overlayResults, drawn, replay]);
+  // ---- levels Chart Overlays (#192): the Options Levels' max pain and implied move, at the expiry picked ----
+  const levelResults = useQueries({
+    combine: combineLevelResults,
+    queries: levelOverlays.map((info) => {
+      const choice = overlaySettings(state, info.key).choice;
+      return {
+        queryKey: ["chart-overlay-levels", info.key, symbol, choice ?? null],
+        queryFn: () => fetchOverlayLevels(info.key, symbol, choice),
+        // An option chain's prices and open interest move through the session; the server keeps a chain a minute.
+        staleTime: 60_000,
+        refetchInterval: 2 * 60_000,
+      };
+    }),
+  });
+  const levelAnswers = useMemo(() => {
+    const out = new Map<string, ChartOverlayLevels>();
+    levelOverlays.forEach((info, i) => {
+      const data = levelResults[i]?.data;
+      if (data) out.set(info.key, data);
+    });
+    return out;
+  }, [levelOverlays, levelResults]);
+  // The bands are about the last close the chart shows: the last drawn bar's, a replayed one's in replay.
+  const shownClose = drawn.length > 0 ? drawn[drawn.length - 1].close : null;
+  const shownLevels = useMemo(
+    () =>
+      mergeLevels(
+        levelOverlays.flatMap((info) => {
+          const answer = levelAnswers.get(info.key);
+          return answer ? [drawnLevels(info, answer, overlaySettings(state, info.key).off, shownClose)] : [];
+        })
+      ),
+    [levelOverlays, levelAnswers, state, shownClose]
+  );
+  const levelsLayerRef = useRef<LevelsLayer | null>(null);
   const overlayErrors = useMemo(() => {
     const out = new Map<string, string>();
     shownOverlays.forEach((info, i) => {
       const err = overlayResults[i]?.error;
       if (err) out.set(info.key, err.message);
     });
+    levelOverlays.forEach((info, i) => {
+      const err = levelResults[i]?.error;
+      if (err) out.set(info.key, err.message);
+    });
     return out;
-  }, [shownOverlays, overlayResults]);
+  }, [shownOverlays, overlayResults, levelOverlays, levelResults]);
   const overlayLayerRef = useRef<OverlayLayer | null>(null);
   // The marker the pointer is over, or that was tapped (`pinned`), whose events are shown.
   const [overlayTip, setOverlayTip] = useState<{ spot: MarkerSpot; pinned: boolean } | null>(null);
@@ -865,6 +913,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     chartRef.current = chart;
     const unmountDrawings = mountDrawings(chart);
     overlayLayerRef.current = new OverlayLayer(chart);
+    levelsLayerRef.current = new LevelsLayer();
     profileLayerRef.current = new ProfileLayer();
 
     // The pointer is over this chart: its crosshair is the User's, for the group to follow.
@@ -980,6 +1029,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       onLeave();
       unmountDrawings();
       overlayLayerRef.current = null;
+      levelsLayerRef.current = null;
       profileLayerRef.current = null;
       chart.remove();
       chartRef.current = null;
@@ -1094,6 +1144,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     set.setBars(drawn, showExtended);
     showDrawings(set.price, drawn);
     overlayLayerRef.current?.attachTo(set.price);
+    levelsLayerRef.current?.attachTo(set.price);
     // Reset the live-tick baseline to the fresh authoritative last candle —
     // this is what reconciles any in-progress live ticks with the server data.
     lastMergedCandleRef.current = drawn[drawn.length - 1] ?? null;
@@ -1238,6 +1289,10 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   useEffect(() => {
     overlayLayerRef.current?.setHovered(overlayTip?.spot.group.id ?? null);
   }, [overlayTip]);
+  // The levels Overlays' lines and bands, set after the series above are (re)built.
+  useEffect(() => {
+    levelsLayerRef.current?.setLevels(shownLevels);
+  }, [shownLevels, structureKey, hasBars]);
 
   // A marker's events show while the pointer is over it, and from a tap or click until the next
   // one elsewhere.
@@ -1582,6 +1637,10 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           listError={overlaysError ? (overlaysError as Error).message : null}
           errors={overlayErrors}
           onToggle={(key) => save(toggleOverlay(state, key))}
+          settings={(key) => overlaySettings(state, key)}
+          levels={levelAnswers}
+          onTogglePart={(key, part) => save(toggleOverlayPart(stateRef.current, key, part))}
+          onChoose={(key, choice) => save(setOverlayChoice(stateRef.current, key, choice))}
         />
         <button
           type="button"
@@ -1727,6 +1786,10 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
                   </button>
                 </div>
               ))}
+              {levelOverlays.map((info) => {
+                const answer = levelAnswers.get(info.key);
+                return answer ? <LevelsLegendRow key={info.key} name={info.name} color={info.color} answer={answer} off={overlaySettings(state, info.key).off} /> : null;
+              })}
               {indicatorRows.length > 0 && (
                 <div className="chart-legend-row">
                   {indicatorRows.map((r) => (
@@ -1822,6 +1885,46 @@ function ProfileRowsInput({ rows, onChange }: { rows: number; onChange: (rows: n
  * none of the queries changes, so the markers are placed again only when their events change. */
 function combineOverlayResults(results: Array<{ data?: ChartOverlayEvent[]; error: Error | null }>) {
   return results.map((r) => ({ data: r.data, error: r.error }));
+}
+
+/** The levels queries, as the chart reads them: kept the same between renders while none changes. */
+function combineLevelResults(results: Array<{ data?: ChartOverlayLevels; error: Error | null }>) {
+  return results.map((r) => ({ data: r.data, error: r.error }));
+}
+
+/**
+ * A levels Overlay's row in the legend (#192): its name and the value it was worked out at (the
+ * expiry), each part it drew, the source it came from with DELAYED or REAL-TIME as the Options
+ * widget labels a chain, and why a part has nothing to draw.
+ */
+function LevelsLegendRow({ name, color, answer, off }: { name: string; color: string; answer: ChartOverlayLevels; off: readonly string[] }) {
+  const label = delayedLabel(answer.delayed);
+  const parts = [...answer.lines, ...answer.bands].filter((l) => !off.includes(l.part));
+  return (
+    <div className="chart-legend-row chart-legend-levels" data-testid="chart-legend-levels">
+      <span className="chart-legend-swatch" style={{ background: color }} />
+      <span className="chart-legend-symbol">{name}</span>
+      {answer.choice && <span className="chart-legend-interval">{answer.choice}</span>}
+      {parts.map((l, i) => (
+        <b key={i} style={{ color: l.color ?? color }}>
+          {l.title}
+        </b>
+      ))}
+      {answer.notes.map((note, i) => (
+        <span key={`note-${i}`} className="chart-legend-note">
+          {note}
+        </span>
+      ))}
+      {answer.source && (
+        <span>
+          from {optionChainSourceName(answer.source)}{" "}
+          <b className={label.delayed ? "amber" : "up"} title={label.title}>
+            {label.text}
+          </b>
+        </span>
+      )}
+    </div>
+  );
 }
 
 /** When an event happened, as its marker's details say it: its day, or its moment in local time. */
