@@ -204,4 +204,24 @@ describe("tickSavedScreens", () => {
     await tick("2026-11-25T17:00");
     expect(order).toEqual(["ran", "settled", "ran", "settled"]);
   });
+
+  it("records a screen's try at the time it starts, so a long tick's later screens wait their full retry time", async () => {
+    saveScreen();
+    const late = saveScreen(BEA, above100({ universe: { kind: "sp500" } }));
+    const realNow = Date.now.bind(Date);
+    let skew = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => realNow() + skew);
+    const run = deps.run;
+    deps.run = async (conditions, symbols) => {
+      // The first screen takes 40 minutes.
+      skew = 40 * 60_000;
+      return run(conditions, symbols);
+    };
+    const resolve = deps.resolve;
+    deps.resolve = (userId, screen) => (userId === BEA ? { status: 409, error: "not now" } : resolve(userId, screen));
+    await tick("2026-11-25T17:00");
+    const tried = saved.run(BEA, late.id, "2026-11-25")!;
+    expect(Date.parse(tried.lastAttemptAt) - Date.parse("2026-11-25T17:00:00Z")).toBeGreaterThanOrEqual(40 * 60_000);
+    vi.restoreAllMocks();
+  });
 });

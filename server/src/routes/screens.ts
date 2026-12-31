@@ -43,12 +43,9 @@ import { Router, type Express } from "express";
 import { currentUser, requireApiKey } from "../auth.js";
 import type { ReadHistory } from "../indicators/forSymbol.js";
 import type { IndicatorRegistry } from "../indicators/registry.js";
-import { bulkPriceHistory } from "../priceHistory.js";
 import { isScreenRefusal, resolveScreen, screenAnswer, type ResolveScreenDeps } from "../screener/resolve.js";
 import { SAVED_SCREEN_NAME_MAX_LENGTH, type SavedScreen, type SavedScreenInput, type SavedScreenStore } from "../screener/saved.js";
-import { runScreen, SCREEN_TIME_BOUND_MS, screenInputOf, screenInputProblem, type ScreenDeps, type ScreenInput } from "../screener/screen.js";
-
-export { SP500_NAME } from "../screener/resolve.js";
+import { bulkHistory, runScreen, SCREEN_TIME_BOUND_MS, screenInputOf, screenInputProblem, type ScreenDeps, type ScreenInput } from "../screener/screen.js";
 
 export interface ScreenRoutesDeps {
   /** One of a User's Watchlists, or null: what a screen on a Watchlist runs over. */
@@ -65,9 +62,6 @@ export interface ScreenRoutesDeps {
   concurrency?: ScreenDeps["concurrency"];
   now?: () => number;
 }
-
-/** The history a run reads: bulk, never a plugin's Price Bar source. */
-export const bulkHistory: ReadHistory = (symbol, window, sessions, warmup) => bulkPriceHistory.getHistoryWithFreshness(symbol, window, sessions, warmup);
 
 /** Why a value isn't a saved screen as the API takes it, or null. */
 function savedInputProblem(value: unknown): string | null {

@@ -18,7 +18,7 @@
 // within SCREEN_TIME_BOUND_MS whatever its sources do; a symbol not read by then is reported
 // missing ("not read in time"). Reads still in flight carry on and store their bars, so the next
 // run reads them from the store. A screen (ScreenInput) is what a saved screen keeps (#203, saved.ts).
-import { NoPriceDataError } from "../priceHistory.js";
+import { bulkPriceHistory, NoPriceDataError } from "../priceHistory.js";
 import { mapWithConcurrency } from "../concurrency.js";
 import type { ReadHistory } from "../indicators/forSymbol.js";
 import type { IndicatorRegistry } from "../indicators/registry.js";
@@ -43,6 +43,9 @@ export interface ScreenInput {
 /** The Bar Interval a screen reads, and the Chart Window its bars come from (a 1D alert's). */
 export const SCREEN_INTERVAL = "1D" as const;
 export const SCREEN_WINDOW = INDICATOR_ALERT_WINDOWS[SCREEN_INTERVAL];
+
+/** The history a run reads, on demand or after the close: bulk, never a plugin's Price Bar source. */
+export const bulkHistory: ReadHistory = (symbol, window, sessions, warmup) => bulkPriceHistory.getHistoryWithFreshness(symbol, window, sessions, warmup);
 
 /** How many symbols a run reads at once. */
 export const SCREEN_CONCURRENCY = 8;

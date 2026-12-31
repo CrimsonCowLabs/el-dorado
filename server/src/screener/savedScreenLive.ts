@@ -7,11 +7,10 @@ import type { IndicatorRegistry } from "../indicators/registry.js";
 import { deliver, userChannels } from "../priceAlerts/delivery.js";
 import { deliverNotice } from "../priceAlerts/job.js";
 import type { PriceAlertStore } from "../priceAlerts/store.js";
-import { bulkHistory } from "../routes/screens.js";
 import { resolveScreen, screenAnswer, type ResolveScreenDeps } from "./resolve.js";
 import type { SavedScreenStore } from "./saved.js";
 import { SAVED_SCREEN_TIME_BOUND_MS, type SavedScreenJobDeps } from "./savedScreenJob.js";
-import { runScreen } from "./screen.js";
+import { bulkHistory, runScreen } from "./screen.js";
 
 /** The `alertId` a saved screen's notice is kept under, beside the alerts' own. */
 export const screenNoticeSource = (screenId: string) => `screen:${screenId}`;
@@ -33,7 +32,7 @@ export function liveSavedScreenDeps(
     record: (userId, screen, date, result, message) => keep(userId, screen.id, date, result, message),
     deliver: (userId, noticeId, name, message) =>
       deliverNotice(
-        { store: notices, channels: userChannels, deliver: (configs, delivery) => deliver(configs, delivery) },
+        { store: notices, channels: userChannels, deliver },
         userId,
         { id: noticeId, message },
         `El Dorado: ${name} screen`,

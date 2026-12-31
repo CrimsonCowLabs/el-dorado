@@ -90,23 +90,31 @@ export type ScreenRunOutcome =
   | { screenId: string; userId: number; outcome: "gone" };
 
 /** Runs one saved screen's day: records the try, runs it, keeps its result and delivers its new matches. Never throws. */
-async function runSavedScreen(deps: SavedScreenJobDeps, userId: number, screen: SavedScreen, date: string, now: Date): Promise<ScreenRunOutcome> {
+async function runSavedScreen(deps: SavedScreenJobDeps, userId: number, screen: SavedScreen, date: string, now: () => Date): Promise<ScreenRunOutcome> {
   const log = deps.log ?? console.error;
-  const at = () => new Date((deps.now ?? Date.now)()).toISOString();
-  const tried = deps.store.recordAttempt(userId, screen.id, date, now.toISOString());
+  const at = () => now().toISOString();
+  // Tried at the time it starts, not the tick's: a long tick's later screens wait their full retry time.
+  const tried = deps.store.recordAttempt(userId, screen.id, date, at());
   if (!tried) return { screenId: screen.id, userId, outcome: "gone" };
   const fail = (problem: string): ScreenRunOutcome => {
     log(`[screens] ${date}: User ${userId}'s screen "${screen.name}" didn't run (try ${tried.attempts}): ${problem}`);
-    if (tried.attempts >= SAVED_SCREEN_MAX_ATTEMPTS) deps.store.finishRun(userId, screen.id, date, at(), null);
+    try {
+      if (tried.attempts >= SAVED_SCREEN_MAX_ATTEMPTS) deps.store.finishRun(userId, screen.id, date, at(), null);
+    } catch (err) {
+      log(`[screens] ${date}: couldn't record User ${userId}'s screen "${screen.name}" as done: ${err instanceof Error ? err.message : String(err)}`);
+    }
     return { screenId: screen.id, userId, outcome: "failed", problem };
   };
   try {
     const resolved = deps.resolve(userId, screen.screen);
     if (isScreenRefusal(resolved)) return fail(resolved.error);
-    const ranAt = (deps.now ?? Date.now)();
+    const ranAt = now().getTime();
     const run = await deps.run(resolved.conditions, resolved.symbols);
-    // Its reads past the time bound are done before the next screen starts.
-    await run.settled;
+    // Its reads past the time bound are done before the next screen starts, but a read that
+    // never settles doesn't hold up the evening's other screens past a second time bound.
+    let wait: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([run.settled, new Promise<void>((r) => (wait = setTimeout(r, SAVED_SCREEN_TIME_BOUND_MS)))]);
+    clearTimeout(wait);
     const previous = deps.store.resultBefore(userId, screen.id, date);
     const { newMatches, matching } = newlyMatching(run.rows, previous ? previous.matching : null);
     const result: SavedScreenResult = { ...deps.answer(screen.screen, resolved, { ranAt, rows: run.rows, timedOut: run.timedOut }), date, newMatches, matching };
@@ -133,9 +141,12 @@ export async function tickSavedScreens(
     const date = savedScreensDay(now, calendar);
     if (date === null) return null;
     const outcomes: ScreenRunOutcome[] = [];
+    // The time as the tick goes on, from `now` at its start.
+    const started = Date.now();
+    const current = () => new Date(now.getTime() + (Date.now() - started));
     for (const { userId, screen } of deps.store.scheduled()) {
-      if (!screenRunDue(deps.store.run(userId, screen.id, date), now)) continue;
-      outcomes.push(await runSavedScreen(deps, userId, screen, date, now));
+      if (!screenRunDue(deps.store.run(userId, screen.id, date), current())) continue;
+      outcomes.push(await runSavedScreen(deps, userId, screen, date, current));
     }
     return { date, outcomes };
   } catch (err) {

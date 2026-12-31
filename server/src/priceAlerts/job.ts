@@ -134,7 +134,7 @@ export async function deliverNotice(
   userId: number,
   notice: Pick<AlertNotice, "id" | "message">,
   title: string,
-  what: string
+  logLabel: string
 ): Promise<void> {
   const log = deps.log ?? console.error;
   try {
@@ -145,11 +145,11 @@ export async function deliverNotice(
     for (const [channel, result] of Object.entries(results)) {
       if (!result) continue;
       deliveries[channel] = result.ok ? { ok: true } : { ok: false, error: result.error };
-      if (!result.ok) log(`[alerts] Couldn't send User ${userId}'s ${what} by ${channel}: ${result.error}`);
+      if (!result.ok) log(`[alerts] Couldn't send User ${userId}'s ${logLabel} by ${channel}: ${result.error}`);
     }
     deps.store.recordDeliveries(userId, notice.id, deliveries);
   } catch (err) {
-    log(`[alerts] Couldn't send User ${userId}'s ${what}: ${err instanceof Error ? err.message : String(err)}`);
+    log(`[alerts] Couldn't send User ${userId}'s ${logLabel}: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
