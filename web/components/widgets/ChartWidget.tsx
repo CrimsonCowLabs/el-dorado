@@ -105,6 +105,7 @@ import {
   type ReplaySpeed,
 } from "../../lib/chartReplay";
 import { chartTimeOptions } from "../../lib/chartTime";
+import { CANVAS } from "../../lib/chartCanvas";
 import { CHART_TYPE_LABEL, CHART_TYPES, DOWN, HIGH_LOW, heikinAshi, LINE_COLOR, nextHeikinAshi, priceSeriesData, UP } from "../../lib/chartTypes";
 import { useDrawingsStore } from "../../lib/drawingsStore";
 import { EXT_RANGES, historySessions, shownSessions } from "../../lib/extendedHours";
@@ -130,10 +131,8 @@ import { ProfileLayer } from "./chartProfileLayer";
 import ChartSymbolSearch from "./ChartSymbolSearch";
 import { useChartDrawings } from "./useChartDrawings";
 import { useComparedBars } from "./useComparedBars";
-import { CANVAS } from "../../lib/chartCanvas";
 
 const ts = (t: number) => t as UTCTimestamp;
-
 
 /** The price series' own price format (lightweight-charts' default), put back when the last
  * compared symbol goes (#168). */

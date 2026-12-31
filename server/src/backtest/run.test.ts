@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { registerCoreIndicators } from "../indicators/builtins.js";
-import { createIndicatorRegistry } from "../indicators/registry.js";
+import { createIndicatorRegistry, defineIndicator } from "../indicators/registry.js";
 import type { IndicatorLineRef } from "../priceAlerts/alerts.js";
 import type { Condition } from "../priceAlerts/conditions.js";
 import { NoPriceDataError, type HistoryResult } from "../priceHistory.js";
@@ -14,6 +14,21 @@ const D0 = Date.parse("2026-03-02T00:00:00Z") / 1000;
 const dateOf = (i: number) => new Date((D0 + i * DAY) * 1000).toISOString().slice(0, 10);
 const registry = createIndicatorRegistry();
 registerCoreIndicators(registry);
+// A line at 10.5 that needs no warmup bars.
+registry.register({
+  key: "test:level",
+  pluginId: "test",
+  enabled: () => true,
+  definition: defineIndicator({
+    id: "level",
+    name: "Level",
+    placement: "price",
+    parameters: [],
+    outputs: [{ key: "value", label: "Level", color: "#ffffff" }],
+    lookback: () => 0,
+    calculate: ({ bars }) => ({ value: bars.map(() => 10.5) }),
+  }),
+});
 const sma3: IndicatorLineRef = { indicator: "sma", params: { length: 3 }, output: "sma" };
 
 // Closes on days 0 to 9 (each bar opens at its close). Their SMA 3 from day 2: 10, 9.67, 10.33,
@@ -59,6 +74,14 @@ describe("backtestSymbol", () => {
     const result = await backtestSymbol({ registry, readDaily }, input());
     expect(result.range.bars).toBe(10);
     expect(result.warmup).toEqual({ bars: 3, short: true });
+    expect(result.trades[0].entryTime).toBe(D0 + 5 * DAY);
+  });
+
+  it("lets the range's first bar cross from the bar before it, an Indicator with no warmup too", async () => {
+    // Day 3 closes at 9, under 10.5; day 4 at 12, over it: a cross up on the range's first bar.
+    const level: Condition = { condition: "crossing-up", price: 0, target: { kind: "indicator", of: "price", against: { indicator: "test:level", params: {}, output: "value" } } };
+    const result = await backtestSymbol({ registry, readDaily }, input({ from: dateOf(4), entry: [level], exit: [{ condition: "less-than", price: 1 }] }));
+    expect(result.warmup).toEqual({ bars: 0, short: false });
     expect(result.trades[0].entryTime).toBe(D0 + 5 * DAY);
   });
 

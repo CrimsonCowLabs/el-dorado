@@ -15,11 +15,11 @@
 // A rule holds at bar i's close when every condition holds there (seriesConditionAt, as a screen
 // reads its last bar): a level when it holds at bar i, a crossing when the line is on the other
 // side at bar i from where it was at the bar before (the range's first bar may cross from the
-// warmup bar before it). A condition with no value at bar i (an Indicator still warming up) does
+// bar before it, where the history has one). A condition with no value at bar i (an Indicator still warming up) does
 // not hold.
 import type { ReadHistory } from "../indicators/forSymbol.js";
 import type { IndicatorRegistry } from "../indicators/registry.js";
-import { ALERT_CONDITIONS_MAX, conditionOf, conditionProblem, conditionProblemOf, isAlertSymbol, isIndicatorTarget } from "../priceAlerts/alerts.js";
+import { ALERT_CONDITIONS_MAX, conditionOf, conditionProblem, conditionProblemOf, isAlertDate, isAlertSymbol, isIndicatorTarget } from "../priceAlerts/alerts.js";
 import { seriesConditionAt, type Condition } from "../priceAlerts/conditions.js";
 import { indicatorAlertCalculator } from "../priceAlerts/indicatorAlerts.js";
 import type { HistoryResult } from "../priceHistory.js";
@@ -40,16 +40,11 @@ export interface BacktestInput extends BacktestSettings {
 export const BACKTEST_DEFAULTS = { quantity: 100, commission: 0, slippagePercent: 0, capital: 10_000 } as const;
 
 const SIDES: readonly BacktestSide[] = ["long", "short"];
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isFiniteNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
-/** A day's time (UTC midnight, Unix seconds), or null for what isn't a real YYYY-MM-DD date. */
-export function dayTime(date: string): number | null {
-  if (!DATE_RE.test(date)) return null;
-  const ms = Date.parse(`${date}T00:00:00Z`);
-  return Number.isFinite(ms) && new Date(ms).toISOString().startsWith(date) ? ms / 1000 : null;
-}
+/** A day's time (UTC midnight, Unix seconds, as daily bars are keyed), or null for what isn't a real YYYY-MM-DD date. */
+const dayTime = (date: unknown): number | null => (isAlertDate(date) ? Date.parse(`${date}T00:00:00Z`) / 1000 : null);
 
 /** Why a value isn't one of a rule's conditions, or null. */
 function ruleConditionProblem(value: unknown): string | null {
@@ -79,7 +74,7 @@ export function backtestInputProblem(value: unknown): string | null {
   const problem = ruleProblem("entry", entry) ?? ruleProblem("exit", exit);
   if (problem) return problem;
   for (const [key, date] of [["from", from], ["to", to]] as const) {
-    if (date !== undefined && (typeof date !== "string" || dayTime(date) === null)) return `A Backtest's ${key} is a date, YYYY-MM-DD.`;
+    if (date !== undefined && dayTime(date) === null) return `A Backtest's ${key} is a date, YYYY-MM-DD.`;
   }
   if (typeof from === "string" && typeof to === "string" && from > to) return "A Backtest's range starts on or before it ends.";
   if (quantity !== undefined && (!Number.isSafeInteger(quantity) || (quantity as number) <= 0)) return "A Backtest trades a whole number of shares, at least 1.";
@@ -145,11 +140,12 @@ export async function backtestSymbol(deps: BacktestDeps, input: BacktestInput): 
   }
   const n = end - start + 1;
 
-  // Each Indicator reads the range with its own warmup bars before it, as a 1D alert's reads its window.
+  // Each Indicator reads the range with its own warmup bars before it, as a 1D alert's reads its
+  // window, and at least the one bar before, so the range's first bar may cross from it.
   let warmupBars = 0;
   const readRange: ReadHistory = async (_symbol, _window, _sessions, warmup) => {
     warmupBars = Math.max(warmupBars, warmup);
-    return { ...daily, candles: candles.slice(Math.max(0, start - warmup), end + 1), windowStart: candles[start].time };
+    return { ...daily, candles: candles.slice(Math.max(0, start - Math.max(1, warmup)), end + 1), windowStart: candles[start].time };
   };
   const seriesOf = indicatorAlertCalculator({ registry: deps.registry, readHistory: readRange });
   const now = (deps.now ?? Date.now)();
@@ -166,6 +162,7 @@ export async function backtestSymbol(deps: BacktestDeps, input: BacktestInput): 
       if (isIndicatorTarget(condition.target)) {
         const series = await seriesOf({ symbol: input.symbol, interval: "1D", sessions: ["core"], target: condition.target }, null, now, false);
         ({ of, against } = series);
+        // Its bars end at the range's last (read by readRange, with no live tick to add one).
         first = series.bars.length - n;
       }
       for (let i = 0; i < n; i++) {
