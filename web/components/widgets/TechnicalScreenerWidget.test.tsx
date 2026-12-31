@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ScreenResult } from "../../lib/screener";
+import type { SavedScreen, SavedScreenResult, ScreenResult } from "../../lib/screener";
 import { useTerminal } from "../../store/terminal";
 import TechnicalScreenerWidget from "./TechnicalScreenerWidget";
 
@@ -38,10 +38,33 @@ const RESULT: ScreenResult = {
   counts: { symbols: 3, matched: 1, notMatched: 1, missing: 1 },
 };
 
+const SAVED: SavedScreen = {
+  id: "s-1",
+  name: "Tech uptrend",
+  screen: { universe: { kind: "watchlist", watchlistId: 2 }, conditions: [{ condition: "less-than", price: 500 }] },
+  runAfterClose: true,
+  createdAt: "2026-12-29T00:00:00.000Z",
+  updatedAt: "2026-12-29T00:00:00.000Z",
+  lastRun: { date: "2026-12-30", ranAt: "2026-12-30T22:00:00.000Z", matched: 1, newMatches: 1 },
+};
+const LAST_RUN: SavedScreenResult = { ...RESULT, date: "2026-12-30", newMatches: ["NVDA"], matching: ["NVDA"] };
+
 let runs: unknown[];
+let saves: Array<{ method: string; url: string; body: unknown }>;
+let savedScreens: SavedScreen[];
 let answer: () => Response;
 const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   if (url === "/api/watchlists") return new Response(JSON.stringify({ watchlists: WATCHLISTS }));
+  if (url === "/api/screens/saved" && !init?.method) return new Response(JSON.stringify({ screens: savedScreens }));
+  if (url === "/api/screens/saved/s-1/results") return new Response(JSON.stringify({ result: LAST_RUN }));
+  if (url.startsWith("/api/screens/saved") && init?.method) {
+    const body = init.body ? JSON.parse(String(init.body)) : undefined;
+    saves.push({ method: init.method, url, body });
+    if (init.method === "DELETE") return new Response(null, { status: 204 });
+    const kept = { ...SAVED, id: "s-2", ...body, lastRun: null };
+    if (init.method === "POST") savedScreens = [...savedScreens, kept];
+    return new Response(JSON.stringify({ screen: kept }), { status: init.method === "POST" ? 201 : 200 });
+  }
   if (url === "/api/indicators") return new Response(JSON.stringify({ indicators: [SMA_INFO] }));
   if (url === "/api/screens/run" && init?.method === "POST") {
     runs.push(JSON.parse(String(init.body)));
@@ -62,6 +85,8 @@ function show() {
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   runs = [];
+  saves = [];
+  savedScreens = [];
   answer = () => new Response(JSON.stringify(RESULT));
   useTerminal.setState({ activeSymbol: "AAPL" });
 });
@@ -118,5 +143,37 @@ describe("TechnicalScreenerWidget", () => {
     fireEvent.click(screen.getByRole("button", { name: "+ Price condition" }));
     expect((screen.getByRole("button", { name: "Run" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByRole("alert").textContent).toBe("Condition 2: Enter a price above 0.");
+  });
+
+  it("saves a screen by name, set to run after each close", async () => {
+    show();
+    await screen.findAllByRole("option", { name: "SMA" });
+    const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Screen name"), { target: { value: "Uptrend" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0]).toEqual({
+      method: "POST",
+      url: "/api/screens/saved",
+      body: { name: "Uptrend", runAfterClose: true, screen: { universe: { kind: "sp500" }, conditions: [{ condition: "greater-than", price: 0, target: { kind: "indicator", of: "price", against: sma200 } }] } },
+    });
+    // It is opened: saving again saves its changes.
+    expect(await screen.findByRole("button", { name: "Save changes" })).toBeTruthy();
+    expect((screen.getByLabelText("Saved screen") as HTMLSelectElement).value).toBe("s-2");
+  });
+
+  it("opens a saved screen in the form with its last run after the close, its new matches marked", async () => {
+    savedScreens = [SAVED];
+    show();
+    await screen.findByRole("option", { name: "Tech uptrend" });
+    fireEvent.change(screen.getByLabelText("Saved screen"), { target: { value: "s-1" } });
+    expect((await screen.findByRole("status")).textContent).toBe("Run after the close of 30 Dec 2026: 1 of 3 on Tech match · 1 new · 1 with missing history · 1D bar of 30 Dec 2026");
+    expect(within(screen.getByRole("table")).getByRole("row", { name: /NVDA/ }).textContent).toMatch(/^NVDA NEW/);
+    expect((screen.getByLabelText("Screen name") as HTMLInputElement).value).toBe("Tech uptrend");
+    await waitFor(() => expect((screen.getByLabelText("Universe") as HTMLSelectElement).value).toBe("watchlist:2"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(saves).toEqual([{ method: "DELETE", url: "/api/screens/saved/s-1", body: undefined }]));
   });
 });

@@ -33,6 +33,9 @@ import { openWatchlistStore } from "./watchlists.js";
 import { mountWatchlistRoutes } from "./routes/watchlists.js";
 import { mountPriceAlertRoutes } from "./routes/priceAlerts.js";
 import { mountScreenRoutes } from "./routes/screens.js";
+import { openSavedScreenStore } from "./screener/saved.js";
+import { startSavedScreenRuns } from "./screener/savedScreenJob.js";
+import { liveSavedScreenDeps } from "./screener/savedScreenLive.js";
 import { openPriceAlertStore } from "./priceAlerts/store.js";
 import { startPriceAlertChecks } from "./priceAlerts/job.js";
 import { deliver, userChannels } from "./priceAlerts/delivery.js";
@@ -265,8 +268,15 @@ mountMarkerRoutes(app);
 const drawingStore = openDrawingStore(db);
 const priceAlertStore = openPriceAlertStore(db);
 mountDrawingRoutes(app, drawingStore, priceAlertStore);
-// Deleting a Watchlist deletes its Watchlist alerts (#201).
-mountWatchlistRoutes(app, watchlistStore, priceAlertStore);
+// Each User's saved screens (#203), run after each close by the job started below.
+const savedScreenStore = openSavedScreenStore(db);
+// Deleting a Watchlist deletes its Watchlist alerts (#201) and the saved screens on it (#203).
+mountWatchlistRoutes(app, watchlistStore, {
+  watchlistDeleted: (userId, id) => {
+    savedScreenStore.watchlistDeleted(userId, id);
+    return priceAlertStore.watchlistDeleted(userId, id);
+  },
+});
 const watchedAllHours = (symbol: string) => CRYPTO_SYMBOLS.has(symbol);
 mountPriceAlertRoutes(app, {
   store: priceAlertStore,
@@ -276,8 +286,8 @@ mountPriceAlertRoutes(app, {
   indicators: indicatorRegistry,
 });
 // The Screener (#202, ADR-0029): a condition list in the Price Alerts' model, run on demand over a
-// Watchlist or the S&P 500 on 1D Price Bars from stored history. See routes/screens.ts.
-mountScreenRoutes(app, { watchlist: watchlistStore.get, indicators: indicatorRegistry });
+// Watchlist or the S&P 500 on 1D Price Bars from stored history, and saved (#203). See routes/screens.ts.
+mountScreenRoutes(app, { watchlist: watchlistStore.get, indicators: indicatorRegistry, saved: savedScreenStore });
 // Chart Overlays (#164, ADR-0028): earnings, insider and Congress trades and each Plugin's events,
 // marked on the chart at their time.
 mountChartOverlayRoutes(app, chartOverlayRegistry);
@@ -387,3 +397,9 @@ void settleMissedExpirations().then(() => fillMissedValuations(liveBackfillDeps(
 // for each User whose lists hold it, which the chart draws as past days behind the live levels.
 // A day the server missed stays a gap. See optionsLevels/snapshotJob.ts.
 startOptionsLevelsSnapshots(liveSnapshotDeps(watchlistStore));
+// #203: an hour after each close, runs every saved screen set to run after the close and
+// delivers the symbols that newly match, as a notice in the app and by the User's ntfy and
+// Telegram. See screener/savedScreenJob.ts.
+startSavedScreenRuns(
+  liveSavedScreenDeps(db, { saved: savedScreenStore, notices: priceAlertStore, watchlist: watchlistStore.get, indicators: indicatorRegistry })
+);

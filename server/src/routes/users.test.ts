@@ -307,6 +307,13 @@ describe("deleting a User", () => {
     const snapshot = { symbol: "MSFT", date: "2026-12-07", expiry: "2026-12-11", underlyingPrice: 400, maxPain: 395, impliedMove: 8, callWall: 410, putWall: 390, gammaFlip: 398, source: "nasdaq", delayed: true };
     openOptionsLevelsHistoryStore(db).save({ userId: beaId, ...snapshot }, "now");
     openOptionsLevelsHistoryStore(db).save({ userId: 1, ...snapshot }, "now");
+    const { openSavedScreenStore } = await import("../screener/saved.js");
+    const screens = openSavedScreenStore(db);
+    const input = { name: "Up", screen: { universe: { kind: "sp500" as const }, conditions: [{ condition: "greater-than" as const, price: 1 }] }, runAfterClose: true };
+    const beasScreen = screens.create(beaId, input);
+    if (beasScreen === "full") throw new Error("full");
+    screens.recordAttempt(beaId, beasScreen.id, "2026-12-07", "now");
+    screens.create(1, input);
     mkdirSync(userImagesDir(beaId), { recursive: true });
     writeFileSync(join(userImagesDir(beaId), "image"), "bytes");
     const annRowsBefore = Object.fromEntries(OWNED_TABLES.map((t) => [t, countOf(t, 1)]));
@@ -317,10 +324,11 @@ describe("deleting a User", () => {
     const res = await call("DELETE", `/api/users/${beaId}?confirm=Bea`, { session: ann });
     expect(res.status).toBe(204);
 
-    for (const table of [...OWNED_TABLES, "workspace", "watchlists", "drawings", "price_alerts", "price_alert_notices", "options_levels_snapshots", "user_settings"]) {
+    for (const table of [...OWNED_TABLES, "workspace", "watchlists", "drawings", "price_alerts", "price_alert_notices", "options_levels_snapshots", "saved_screens", "saved_screen_runs", "user_settings"]) {
       expect(countOf(table, beaId), table).toBe(0);
     }
     expect(countOf("options_levels_snapshots", 1)).toBe(1);
+    expect(countOf("saved_screens", 1)).toBe(1);
     expect(Object.fromEntries(OWNED_TABLES.map((t) => [t, countOf(t, 1)]))).toEqual(annRowsBefore);
     expect(existsSync(userImagesDir(beaId))).toBe(false);
     expect(deletedUsers).toEqual([beaId]);

@@ -114,6 +114,10 @@ export interface PriceAlertStore {
    * notice for each symbol that fired, named by it, in order; the alert stays active. None, with
    * nothing changed, when the alert has since been edited, deleted or paused. */
   recordWatchlistRound(checked: CheckedAlert, state: AlertState, fires: ReadonlyArray<{ symbol: string; fire: AlertFire; message: string }>): AlertNotice[];
+  /** Adds a notice no alert's fire made, such as a saved screen's new matches (#203), to the
+   * User's list beside their alerts' (`alertId` naming what made it, `screen:<id>`); it names no
+   * one symbol or price. */
+  recordNotice(userId: number, alertId: string, message: string, at: number): AlertNotice;
   /** Keeps how the channels named took a notice, beside how any others did: the webhook's
    * (#197) is recorded when its tries are done, apart from the User's channels. */
   recordDeliveries(userId: number, noticeId: number, deliveries: AlertNotice["deliveries"]): void;
@@ -417,6 +421,11 @@ export function openPriceAlertStore(db: Database.Database, now: () => number = D
         return notices.filter((n) => getNotice.get(userId, n.id) !== undefined);
       }
     ),
+    recordNotice: db.transaction((userId: number, alertId: string, message: string, at: number) => {
+      const notice = addNotice(userId, alertId, "", { at, price: 0, source: "", delayed: false }, message);
+      trimNotices.run(userId, userId);
+      return notice;
+    }),
     recordDeliveries(userId, noticeId, deliveries) {
       setDeliveries.run(JSON.stringify(deliveries), userId, noticeId);
     },

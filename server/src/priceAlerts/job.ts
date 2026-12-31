@@ -124,22 +124,32 @@ function lineOf(deps: PriceAlertJobDeps, checked: OnSymbol, { target }: Conditio
   return { levelAt: (at) => lineLevelAt(drawing, at), key: lineKey(drawing), name: lineName(drawing.tool) };
 }
 
-/** Sends a notice to its User's channels and keeps how each took it. Never throws. */
-async function deliverNotice(deps: PriceAlertJobDeps, userId: number, notice: AlertNotice): Promise<void> {
+/** What sending a notice by a User's channels needs: shared by the alerts and the saved screens'
+ * run after the close (#203). */
+export type NoticeDeliveryDeps = Pick<PriceAlertJobDeps, "channels" | "deliver" | "log"> & { store: Pick<PriceAlertStore, "recordDeliveries"> };
+
+/** Sends a notice to its User's channels, titled `title`, and keeps how each took it. Never throws. */
+export async function deliverNotice(
+  deps: NoticeDeliveryDeps,
+  userId: number,
+  notice: Pick<AlertNotice, "id" | "message">,
+  title: string,
+  what: string
+): Promise<void> {
   const log = deps.log ?? console.error;
   try {
     const configs = deps.channels(userId);
     if (!configs.ntfy && !configs.telegram) return;
-    const results = await deps.deliver(configs, { title: `El Dorado: ${notice.symbol} alert`, message: notice.message });
+    const results = await deps.deliver(configs, { title, message: notice.message });
     const deliveries: AlertNotice["deliveries"] = {};
     for (const [channel, result] of Object.entries(results)) {
       if (!result) continue;
       deliveries[channel] = result.ok ? { ok: true } : { ok: false, error: result.error };
-      if (!result.ok) log(`[alerts] Couldn't send User ${userId}'s ${notice.symbol} alert by ${channel}: ${result.error}`);
+      if (!result.ok) log(`[alerts] Couldn't send User ${userId}'s ${what} by ${channel}: ${result.error}`);
     }
     deps.store.recordDeliveries(userId, notice.id, deliveries);
   } catch (err) {
-    log(`[alerts] Couldn't send User ${userId}'s ${notice.symbol} alert: ${err instanceof Error ? err.message : String(err)}`);
+    log(`[alerts] Couldn't send User ${userId}'s ${what}: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
@@ -296,7 +306,7 @@ export async function checkPriceAlerts(deps: PriceAlertJobDeps): Promise<AlertNo
       if (fire) sendWebhook(fire.on, notice, fire.fire);
     }
   }
-  await Promise.all(fired.map(({ userId, notice }) => deliverNotice(deps, userId, notice)));
+  await Promise.all(fired.map(({ userId, notice }) => deliverNotice(deps, userId, notice, `El Dorado: ${notice.symbol} alert`, `${notice.symbol} alert`)));
   return fired.map((f) => f.notice);
 }
 

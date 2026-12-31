@@ -2,7 +2,11 @@
 // over a Watchlist of the User's or the S&P 500, on 1D Price Bars (server/src/screener/screen.ts,
 // POST /api/screens/run). Each condition is read at a symbol's last 1D bar; a crossing is one
 // that crossed on that bar.
-import { apiPost } from "./api";
+//
+// A screen can be saved (#203): kept on the server by name and, set to run after each close, run
+// an hour after it, the symbols that newly match delivered as a notice in the app (the alerts
+// lamp) and by the User's ntfy and Telegram. The widget opens a saved screen's last such run.
+import { apiDelete, apiGet, apiPost, apiPut } from "./api";
 import {
   ALERT_CONDITIONS_MAX,
   conditionDraftProblem,
@@ -15,7 +19,7 @@ import {
 /** What a screen runs over: one of the User's Watchlists, or the S&P 500 list the server keeps. */
 export type ScreenUniverse = { kind: "watchlist"; watchlistId: number } | { kind: "sp500" };
 
-/** A screen as the server takes it (and #203 will save it). */
+/** A screen as the server takes it, and saves it. */
 export type ScreenInput = { universe: ScreenUniverse; conditions: AlertConditionInput[] };
 
 /** One condition's values at a symbol's last bar: what crosses, what it is compared with, and whether it holds. */
@@ -43,6 +47,39 @@ export const SCREEN_RUN_PATH = "/api/screens/run";
 
 /** Runs a screen on the server. A run reads up to the whole universe's bars, so it may take a while. */
 export const runScreen = (screen: ScreenInput) => apiPost<ScreenResult>(SCREEN_RUN_PATH, { screen });
+
+/** A saved screen (#203): its name, the screen, whether it runs after each close, and an outline
+ * of its last run after the close. */
+export type SavedScreen = {
+  id: string;
+  name: string;
+  screen: ScreenInput;
+  runAfterClose: boolean;
+  createdAt: string;
+  updatedAt: string;
+  lastRun: { date: string; ranAt: string; matched: number; newMatches: number } | null;
+};
+
+/** A saved screen's run after the close: a run's answer with the trading day (YYYY-MM-DD, New
+ * York) and the symbols that newly matched, which its notice named. */
+export type SavedScreenResult = ScreenResult & { date: string; newMatches: string[]; matching: string[] };
+
+export type SavedScreenInput = { name: string; screen: ScreenInput; runAfterClose: boolean };
+
+export const SAVED_SCREENS_PATH = "/api/screens/saved";
+export const SAVED_SCREENS_QUERY_KEY = ["saved-screens"] as const;
+
+export const fetchSavedScreens = () => apiGet<{ screens: SavedScreen[] }>(SAVED_SCREENS_PATH).then((r) => r.screens);
+export const createSavedScreen = (input: SavedScreenInput) => apiPost<{ screen: SavedScreen }>(SAVED_SCREENS_PATH, input).then((r) => r.screen);
+export const updateSavedScreen = (id: string, input: SavedScreenInput) =>
+  apiPut<{ screen: SavedScreen }>(`${SAVED_SCREENS_PATH}/${encodeURIComponent(id)}`, input).then((r) => r.screen);
+export const deleteSavedScreen = (id: string) => apiDelete(`${SAVED_SCREENS_PATH}/${encodeURIComponent(id)}`);
+/** A saved screen's last run after the close, or null before its first. */
+export const fetchSavedScreenResult = (id: string) =>
+  apiGet<{ result: SavedScreenResult | null }>(`${SAVED_SCREENS_PATH}/${encodeURIComponent(id)}/results`).then((r) => r.result);
+
+/** A trading day as the results name it: "2026-12-30" as "30 Dec 2026". */
+export const formatRunDate = (date: string): string => formatBarDate(Date.parse(`${date}T00:00:00Z`) / 1000);
 
 /** A new screen's condition: the price above its SMA 200. */
 export const DEFAULT_SCREEN_CONDITIONS: AlertConditionInput[] = [

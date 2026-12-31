@@ -114,6 +114,14 @@ describe("the Price Alert store", () => {
     db.close();
   });
 
+  it("keeps a notice no alert made, such as a saved screen's (#203), in the User's list with the rest", () => {
+    const store = openPriceAlertStore(new Database(":memory:"));
+    const notice = store.recordNotice(ANN, "screen:s-1", 'Screen "Up" on Tech: 1 new match: AAPL', Date.parse("2026-12-29T22:00:00Z"));
+    expect(notice).toMatchObject({ alertId: "screen:s-1", symbol: "", message: 'Screen "Up" on Tech: 1 new match: AAPL', firedAt: "2026-12-29T22:00:00.000Z", seen: false, deliveries: {} });
+    expect(store.notices(ANN)).toEqual({ notices: [notice], unseen: 1 });
+    expect(store.notices(BEA).notices).toEqual([]);
+  });
+
   it("marks notices seen up to one, or all", () => {
     const db = new Database(":memory:");
     const store = openPriceAlertStore(db);

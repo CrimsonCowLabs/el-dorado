@@ -9,6 +9,7 @@ import { registerCoreIndicators } from "../indicators/builtins.js";
 import type { ReadHistory } from "../indicators/forSymbol.js";
 import { createIndicatorRegistry, defineIndicator } from "../indicators/registry.js";
 import { NoPriceDataError } from "../priceHistory.js";
+import { openSavedScreenStore, type SavedScreenResult, type SavedScreenStore } from "../screener/saved.js";
 import { openWatchlistStore, type Watchlist, type WatchlistStore } from "../watchlists.js";
 
 // The Screener's HTTP API (#202), over real HTTP behind the real requireApiKey. Ann and Bea are two
@@ -25,6 +26,7 @@ let tmpDir: string;
 let mountScreenRoutes: (typeof import("./screens.js"))["mountScreenRoutes"];
 let sqlite: Database.Database;
 let watchlists: WatchlistStore;
+let saved: SavedScreenStore;
 let app: express.Express;
 let reads: string[];
 let readHistory: ReadHistory;
@@ -85,6 +87,7 @@ afterAll(() => {
 beforeEach(() => {
   sqlite = new Database(":memory:");
   watchlists = openWatchlistStore(sqlite);
+  saved = openSavedScreenStore(sqlite, () => Date.parse("2026-12-30T22:00:00Z"));
   reads = [];
   exampleOn = true;
   readHistory = fakeHistory;
@@ -93,6 +96,7 @@ beforeEach(() => {
   mountScreenRoutes(app, {
     watchlist: watchlists.get,
     indicators,
+    saved,
     readHistory: (...args) => readHistory(...args),
     sp500: ["UP", "DOWN", "NEW", "GONE"],
     now: () => Date.parse("2026-12-30T22:00:00Z"),
@@ -101,14 +105,14 @@ beforeEach(() => {
 
 afterEach(() => sqlite.close());
 
-async function call(path: string, headers: Record<string, string>, body?: unknown) {
+async function call(path: string, headers: Record<string, string>, body?: unknown, method = "POST") {
   const server = app.listen(0);
   await new Promise((r) => server.once("listening", r));
   try {
     const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, {
-      method: "POST",
+      method,
       headers: { ...headers, "content-type": "application/json" },
-      body: JSON.stringify(body ?? {}),
+      body: method === "GET" || method === "DELETE" ? undefined : JSON.stringify(body ?? {}),
     });
     const text = await res.text();
     return { status: res.status, body: text ? JSON.parse(text) : undefined };
@@ -201,7 +205,7 @@ describe("the Screener API", () => {
     };
     app = express();
     app.use(express.json());
-    mountScreenRoutes(app, { watchlist: watchlists.get, indicators, readHistory: (...args) => readHistory(...args), sp500: ["UP", "DOWN"], timeBoundMs: 50, concurrency: 1 });
+    mountScreenRoutes(app, { watchlist: watchlists.get, indicators, saved, readHistory: (...args) => readHistory(...args), sp500: ["UP", "DOWN"], timeBoundMs: 50, concurrency: 1 });
     const price = { universe: { kind: "sp500" }, conditions: [{ condition: "greater-than", price: 1 }] };
     const first = await run(price);
     expect(first.body).toMatchObject({ timedOut: true, missing: [{ symbol: "DOWN", reason: expect.stringMatching(/^not read in time/) }] });
@@ -209,5 +213,55 @@ describe("the Screener API", () => {
     release();
     await new Promise((r) => setTimeout(r, 10));
     expect((await run(price)).status).toBe(200);
+  });
+});
+
+describe("saved screens (#203)", () => {
+  const over = (universe: unknown, conditions: unknown[] = [sma200]) => ({ universe, conditions });
+  const save = (body: unknown, headers = ann) => call("/api/screens/saved", headers, body);
+  const list = (headers = ann) => call("/api/screens/saved", headers, undefined, "GET");
+
+  it("saves, lists, edits and deletes a User's screens, never another's", async () => {
+    const created = await save({ name: " Uptrend ", screen: over({ kind: "sp500" }), extra: 1 });
+    expect(created.status).toBe(201);
+    const id = created.body.screen.id;
+    expect(created.body.screen).toMatchObject({ name: "Uptrend", runAfterClose: true, lastRun: null, screen: { universe: { kind: "sp500" } } });
+    expect((await list()).body.screens.map((s: { id: string }) => s.id)).toEqual([id]);
+    expect((await list(bea)).body.screens).toEqual([]);
+
+    const edited = await call(`/api/screens/saved/${id}`, ann, { name: "Up", screen: over({ kind: "sp500" }), runAfterClose: false }, "PUT");
+    expect(edited.body.screen).toMatchObject({ id, name: "Up", runAfterClose: false });
+    expect((await call(`/api/screens/saved/${id}`, bea, { name: "Mine", screen: over({ kind: "sp500" }) }, "PUT")).status).toBe(404);
+    expect((await call(`/api/screens/saved/${id}`, bea, undefined, "DELETE")).status).toBe(404);
+    expect((await call(`/api/screens/saved/${id}`, ann, undefined, "DELETE")).status).toBe(204);
+    expect((await list()).body.screens).toEqual([]);
+  });
+
+  it("refuses a saved screen that isn't one, names another's Watchlist or no name; keeps one on a switched-off Plugin's Indicator", async () => {
+    expect((await save({ name: "", screen: over({ kind: "sp500" }) })).status).toBe(400);
+    expect((await save({ name: "x", screen: over({ kind: "sp500" }, []) })).status).toBe(400);
+    expect((await save({ name: "x", screen: over({ kind: "sp500" }), runAfterClose: "yes" })).status).toBe(400);
+    const beas = watchlists.create(BEA, "Hers", ["UP"]) as Watchlist;
+    expect(await save({ name: "x", screen: over({ kind: "watchlist", watchlistId: beas.id }) })).toEqual({ status: 400, body: { error: "There's no such Watchlist of yours." } });
+    exampleOn = false;
+    const momentum = { condition: "greater-than", price: 0, target: { kind: "indicator", of: { indicator: "example:momentum", params: {}, output: "value" }, against: "level" } };
+    expect((await save({ name: "Momentum", screen: over({ kind: "sp500" }, [momentum]) })).status).toBe(201);
+  });
+
+  it("answers a saved screen's last results, null before its first run", async () => {
+    const id = (await save({ name: "Uptrend", screen: over({ kind: "sp500" }) })).body.screen.id;
+    expect((await call(`/api/screens/saved/${id}/results`, ann, undefined, "GET")).body).toEqual({ result: null });
+    expect((await call(`/api/screens/saved/${id}/results`, bea, undefined, "GET")).status).toBe(404);
+
+    const result = { date: "2026-12-30", newMatches: ["UP"], matching: ["UP"], counts: { symbols: 4, matched: 1, notMatched: 1, missing: 2 }, ranAt: "2026-12-30T22:00:00.000Z" } as SavedScreenResult;
+    saved.recordAttempt(ANN, id, "2026-12-30", "2026-12-30T22:00:00.000Z");
+    saved.finishRun(ANN, id, "2026-12-30", "2026-12-30T22:01:00.000Z", result);
+    expect((await call(`/api/screens/saved/${id}/results`, ann, undefined, "GET")).body).toEqual({ result });
+    expect((await list()).body.screens[0].lastRun).toEqual({ date: "2026-12-30", ranAt: "2026-12-30T22:00:00.000Z", matched: 1, newMatches: 1 });
+  });
+
+  it("refuses a User's 51st saved screen", async () => {
+    for (let i = 0; i < 50; i++) saved.create(ANN, { name: `s${i}`, screen: over({ kind: "sp500" }) as never, runAfterClose: true });
+    expect((await save({ name: "one more", screen: over({ kind: "sp500" }) })).status).toBe(409);
   });
 });

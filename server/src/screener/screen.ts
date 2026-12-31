@@ -17,7 +17,7 @@
 // A run is bounded: at most SCREEN_CONCURRENCY symbols are read at once, and the run answers
 // within SCREEN_TIME_BOUND_MS whatever its sources do; a symbol not read by then is reported
 // missing ("not read in time"). Reads still in flight carry on and store their bars, so the next
-// run reads them from the store. A screen (ScreenInput) is what #203 will save.
+// run reads them from the store. A screen (ScreenInput) is what a saved screen keeps (#203, saved.ts).
 import { NoPriceDataError } from "../priceHistory.js";
 import { mapWithConcurrency } from "../concurrency.js";
 import type { ReadHistory } from "../indicators/forSymbol.js";
@@ -33,7 +33,7 @@ export const SCREEN_CONDITIONS_MAX = ALERT_CONDITIONS_MAX;
  * S&P 500 list the server keeps. */
 export type ScreenUniverse = { kind: "watchlist"; watchlistId: number } | { kind: "sp500" };
 
-/** A screen as the API takes it, and as #203 will save it: what it runs over and the conditions,
+/** A screen as the API takes it, and as a saved screen keeps it (#203): what it runs over and the conditions,
  * all of which must hold, on the price and on Indicators (a line Drawing is on one symbol). */
 export interface ScreenInput {
   universe: ScreenUniverse;
