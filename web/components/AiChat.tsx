@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import AiSetUpNotice from "./widgets/AiSetUpNotice";
 import { apiGet, type Quote } from "../lib/api";
 import type { AccountsBalance } from "../lib/accountBalances";
-import type { Portfolio } from "../lib/linkedPortfolio";
+import type { BrokerSummary, Portfolio } from "../lib/linkedPortfolio";
 import { aiAvailabilityQuery } from "../lib/aiAvailability";
 import type { ImageAttachment } from "../lib/chatMessageParts";
 import { chatTextParts } from "../lib/chatLinks";
@@ -60,7 +60,7 @@ const PORTFOLIOS_CONTEXT_STALE_MS = 60_000;
  * Every turn's context, looked up best-effort (any one lookup failing never blocks the chat) and
  * concurrently: the active symbol's quote and the User's Watchlists (#196); the first Portfolio's Positions and
  * recent Transactions (so the model can target an existing row's id for propose_transaction's
- * EDIT/DELETE); and every Portfolio with its Account Type, value and cash (#58).
+ * EDIT/DELETE); and every Portfolio with its Account Type, value and cash (#58), and a Linked one's Broker (#226).
  */
 async function chatContext(qc: QueryClient, activeSymbol: string): Promise<Record<string, unknown>> {
   const context: Record<string, unknown> = { activeSymbol };
@@ -77,7 +77,9 @@ async function chatContext(qc: QueryClient, activeSymbol: string): Promise<Recor
     queryFn: () => apiGet<AccountsBalance>("/api/portfolios/values"),
     staleTime: PORTFOLIOS_CONTEXT_STALE_MS,
   });
-  const [quoteResult, positionsResult, transactionsResult, portfoliosResult, valuesResult, watchlistsResult] = await Promise.allSettled([
+  // To name each Linked Portfolio's Broker (#226); the Accounts page and Link account form share it.
+  const brokers = qc.fetchQuery({ queryKey: ["brokers"], queryFn: () => apiGet<BrokerSummary[]>("/api/brokers"), staleTime: PORTFOLIOS_CONTEXT_STALE_MS });
+  const [quoteResult, positionsResult, transactionsResult, portfoliosResult, valuesResult, watchlistsResult, brokersResult] = await Promise.allSettled([
     apiGet<Quote[]>(`/api/quotes?symbols=${encodeURIComponent(activeSymbol)}`),
     portfolios.then((p) => {
       const pid = p[0]?.id;
@@ -90,6 +92,7 @@ async function chatContext(qc: QueryClient, activeSymbol: string): Promise<Recor
     portfolios,
     values,
     watchlists,
+    brokers,
   ]);
   if (quoteResult.status === "fulfilled") context.quote = quoteResult.value[0];
   if (watchlistsResult.status === "fulfilled") {
@@ -114,7 +117,11 @@ async function chatContext(qc: QueryClient, activeSymbol: string): Promise<Recor
       );
   }
   if (portfoliosResult.status === "fulfilled" && portfoliosResult.value.length > 0) {
-    context.portfolios = buildPortfoliosContext(portfoliosResult.value, valuesResult.status === "fulfilled" ? valuesResult.value.portfolios : []);
+    context.portfolios = buildPortfoliosContext(
+      portfoliosResult.value,
+      valuesResult.status === "fulfilled" ? valuesResult.value.portfolios : [],
+      brokersResult.status === "fulfilled" ? brokersResult.value : []
+    );
   }
   return context;
 }
