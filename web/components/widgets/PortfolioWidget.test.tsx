@@ -99,6 +99,13 @@ describe("PortfolioWidget", () => {
     expect(renderToStaticMarkup(<PortfolioWidget />)).toMatch(bannerLink);
   });
 
+  it("says a switched-off Plugin is switched off in Settings, where its Plugin item is, not on the old Plugins page", () => {
+    answers.portfolios = [{ id: 2, name: "Paper broker Paper margin", link: { ...link, brokerAvailable: false } }];
+    const html = renderToStaticMarkup(<PortfolioWidget />);
+    expect(html).toContain("its Plugin is switched off in Settings");
+    expect(html).not.toContain("Plugins page");
+  });
+
   it("shows the banner while the Broker can't be reached, and none while it can", () => {
     answers.portfolios = [{ id: 2, name: "Paper broker Paper margin", link: { ...link, brokerAvailable: true } }];
     answers.balances = { ...(answers.balances as object), reachable: false };

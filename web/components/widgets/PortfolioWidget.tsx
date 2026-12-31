@@ -444,7 +444,7 @@ export default function PortfolioWidget() {
               <span className="dim">
                 Frozen at the last sync
                 {balances?.syncedAt ? ` (${new Date(balances.syncedAt).toLocaleString()})` : ""}. No orders can be placed
-                until it&apos;s back{link.brokerAvailable ? "" : ": its Plugin is switched off on the Plugins page"}.
+                until it&apos;s back{link.brokerAvailable ? "" : ": its Plugin is switched off in Settings"}.
               </span>{" "}
               <BrokerPluginLink pluginId={link.brokerId} />
             </div>

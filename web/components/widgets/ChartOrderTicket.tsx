@@ -193,7 +193,7 @@ export function useLineReplaceGuard(ordersOf: (portfolioId: number) => readonly 
     const portfolio = target(line.portfolioId);
     if (!portfolio) return "This order's Portfolio is view only: its Broker takes no orders through El Dorado.";
     if (tradingSwitchOff(settings?.settings)) return "The Trading Switch is off, so orders can't be replaced. Switch it on in Settings › Trading Switch.";
-    if (!portfolio.link.brokerAvailable) return "BROKER UNAVAILABLE: its Plugin is switched off on the Plugins page, so this order can't be changed.";
+    if (!portfolio.link.brokerAvailable) return "BROKER UNAVAILABLE: its Plugin is switched off in Settings, so this order can't be changed.";
     const order = ordersOf(line.portfolioId)?.find((o) => o.id === line.orderId);
     if (!order) return lineGoneNotice(line);
     return replaceRefusal(order, limitsOf(portfolio.link.brokerId));
