@@ -2231,3 +2231,11 @@ export const priceHistory: PriceHistoryService = createPriceHistoryService(liveS
   store: () => liveStore,
   priceBarSources: () => marketDataSourceRegistry.priceBarSources(),
 });
+
+/** The price-history service bulk features read (#202, the Screener): the same stored Price Bars
+ * and built-in providers as `priceHistory`, but never a plugin's Price Bar source, as no bulk
+ * feature asks one (ADR-0011): a screen of 500 symbols mustn't crowd a Broker's feed. What a
+ * plugin's source stored for the chart is read from the store like any other bar. */
+export const bulkPriceHistory: PriceHistoryService = createPriceHistoryService(liveSources, {
+  store: () => liveStore,
+});

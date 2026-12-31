@@ -31,6 +31,7 @@ import OrderTicketWidget from "./widgets/OrderTicketWidget";
 import OpenOrdersWidget from "./widgets/OpenOrdersWidget";
 import PendingOrdersWidget from "./widgets/PendingOrdersWidget";
 import PriceAlertsWidget from "./widgets/PriceAlertsWidget";
+import TechnicalScreenerWidget from "./widgets/TechnicalScreenerWidget";
 
 registerWidget({ type: "chart", title: "Chart", menuLabel: "CHART", shortcut: "1", component: ChartWidget, symbolAware: true, defaultSize: { w: 7, h: 12 } });
 registerWidget({ type: "quote", title: "Quote", menuLabel: "QUOTE", shortcut: "2", component: QuoteWidget, symbolAware: true, defaultSize: { w: 5, h: 6 } });
@@ -62,3 +63,6 @@ registerWidget({ type: "open-orders", title: "Open Orders", menuLabel: "OPEN ORD
 registerWidget({ type: "pending-orders", title: "Pending Orders", menuLabel: "PENDING ORDERS", component: PendingOrdersWidget, symbolAware: false, defaultSize: { w: 7, h: 10 } });
 // Price Alerts (#165): every alert the User's server checks, and the ones that fired.
 registerWidget({ type: "price-alerts", title: "Price Alerts", menuLabel: "PRICE ALERTS", component: PriceAlertsWidget, symbolAware: false, defaultSize: { w: 6, h: 8 } });
+// The Technical Screener (#202): a condition list in the Price Alerts' model, run on demand over a
+// Watchlist or the S&P 500 on 1D Price Bars. Not the Screener above, TradingView's market scan.
+registerWidget({ type: "technical-screener", title: "Technical Screener", menuLabel: "TECH SCREENER", component: TechnicalScreenerWidget, symbolAware: false, defaultSize: { w: 7, h: 10 } });

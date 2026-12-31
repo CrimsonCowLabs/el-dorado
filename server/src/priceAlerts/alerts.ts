@@ -213,8 +213,9 @@ export const isAlertSymbol = (v: unknown): v is string => typeof v === "string" 
 /** What is wrong with one of an alert's `count` conditions, naming which (the `index`th) when it has several. */
 export const conditionProblemOf = (problem: string, index: number, count: number): string => (count > 1 ? `Condition ${index + 1}: ${problem}` : problem);
 
-/** Why a value isn't one condition of an alert on `symbol`, or of a Watchlist alert (null), or null. */
-function conditionProblem(value: unknown, symbol: string | null): string | null {
+/** Why a value isn't one condition of an alert on `symbol`, or of a Watchlist alert (null), or
+ * null. A screen's (#202) are checked as a Watchlist alert's. */
+export function conditionProblem(value: unknown, symbol: string | null): string | null {
   if (!isObject(value)) return "A Price Alert's condition is an object: { condition, price, target? }.";
   const { condition, price, target } = value;
   // A condition is on its alert's symbol (#200): it may say so, and may not name another. A

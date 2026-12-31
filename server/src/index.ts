@@ -32,6 +32,7 @@ import { openDrawingStore } from "./drawings.js";
 import { openWatchlistStore } from "./watchlists.js";
 import { mountWatchlistRoutes } from "./routes/watchlists.js";
 import { mountPriceAlertRoutes } from "./routes/priceAlerts.js";
+import { mountScreenRoutes } from "./routes/screens.js";
 import { openPriceAlertStore } from "./priceAlerts/store.js";
 import { startPriceAlertChecks } from "./priceAlerts/job.js";
 import { deliver, userChannels } from "./priceAlerts/delivery.js";
@@ -274,6 +275,9 @@ mountPriceAlertRoutes(app, {
   watchlist: watchlistStore.get,
   indicators: indicatorRegistry,
 });
+// The Screener (#202, ADR-0029): a condition list in the Price Alerts' model, run on demand over a
+// Watchlist or the S&P 500 on 1D Price Bars from stored history. See routes/screens.ts.
+mountScreenRoutes(app, { watchlist: watchlistStore.get, indicators: indicatorRegistry });
 // Chart Overlays (#164, ADR-0028): earnings, insider and Congress trades and each Plugin's events,
 // marked on the chart at their time.
 mountChartOverlayRoutes(app, chartOverlayRegistry);
