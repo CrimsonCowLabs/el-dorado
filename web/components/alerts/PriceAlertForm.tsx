@@ -29,6 +29,7 @@ import {
   type PriceAlertInput,
 } from "../../lib/priceAlerts";
 import ConditionListFields, { useConditionRows, type ConditionViewInfo } from "./ConditionListFields";
+import { isSpreadSymbol } from "../../lib/symbol";
 
 /** The Bar Intervals the form offers: the chart's buttons, and the alert's own when it is a typed
  * one (#207, from a chart at 2h), so an alert made or saved on one keeps it. */
@@ -162,7 +163,7 @@ export default function PriceAlertForm({
       ) : (
         <div className="font-bold">{draft.symbol}</div>
       )}
-      <ConditionListFields list={list} chartChoices={chartChoices} options={options} />
+      <ConditionListFields list={list} chartChoices={chartChoices} options={options} signed={draft.symbol !== undefined && isSpreadSymbol(draft.symbol)} />
       {onBars && (
         <label className="flex items-center gap-2">
           <span className="w-20 dim">Bars</span>

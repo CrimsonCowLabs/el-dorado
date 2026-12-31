@@ -132,9 +132,9 @@ function Harness() {
   return <ChartWidget widget={widget} />;
 }
 
-async function show(state: Record<string, unknown> = {}) {
+async function show(state: Record<string, unknown> = {}, symbol = "AAPL") {
   const widget: WidgetInstance = { id: "w-1", type: "chart", linked: true, state: { window: "5D", interval: "1h", ...state } };
-  useTerminal.setState({ widgets: [widget], activeSymbol: "AAPL", maximizedWidget: null });
+  useTerminal.setState({ widgets: [widget], activeSymbol: symbol, maximizedWidget: null });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <QueryClientProvider client={client}>
@@ -197,6 +197,19 @@ describe("ChartWidget Price Alerts (#165)", () => {
     );
     // Listed and drawn once it's made.
     await waitFor(() => expect(shownLines()).toEqual([105]));
+  });
+
+  // #211: a Spread's value may be 0 or less, so its alert's price may be too.
+  it("makes one on a Spread at a price below 0", async () => {
+    await show({}, "AAPL - MSFT");
+    fireEvent.click(screen.getByRole("button", { name: /^Alert/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "+ New alert" }));
+    const form = screen.getByRole("form", { name: "Create alert for AAPL - MSFT" });
+    const price = within(form).getByLabelText("Price") as HTMLInputElement;
+    expect(price.min).toBe("");
+    fireEvent.change(price, { target: { value: "-150" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Create alert" }));
+    await waitFor(() => expect(posts()).toEqual([expect.objectContaining({ symbol: "AAPL - MSFT", conditions: [{ condition: "crossing", price: -150 }] })]));
   });
 
   it("makes one with Alt+A at the pointer's price", async () => {

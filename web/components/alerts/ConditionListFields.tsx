@@ -75,10 +75,13 @@ export default function ConditionListFields({
   list,
   chartChoices,
   options,
+  signed = false,
 }: {
   list: ConditionRows;
   chartChoices: readonly IndicatorLineChoice[] | null;
   options: readonly IndicatorLineOption[] | null;
+  /** On a Spread (#211), whose value may be 0 or less: a price may be too. */
+  signed?: boolean;
 }) {
   const { rows, conditions, setRow, addRow, removeRow } = list;
   const cantAdd = addConditionProblem(rows);
@@ -92,6 +95,7 @@ export default function ConditionListFields({
             first={i === 0}
             chartChoices={chartChoices}
             options={options}
+            signed={signed}
             onChange={(change) => setRow(row.key, change)}
           />
         );
@@ -154,6 +158,7 @@ function ConditionFields({
   first,
   chartChoices,
   options,
+  signed,
   onChange,
 }: {
   row: ConditionRow;
@@ -161,6 +166,7 @@ function ConditionFields({
   first: boolean;
   chartChoices: readonly IndicatorLineChoice[] | null;
   options: readonly IndicatorLineOption[] | null;
+  signed: boolean;
   onChange: (change: Partial<Pick<ConditionRow, "condition" | "text">>) => void;
 }) {
   const { condition: draft, text, saved, view } = row;
@@ -283,7 +289,7 @@ function ConditionFields({
             type="number"
             inputMode="decimal"
             step="any"
-            min="0"
+            min={signed ? undefined : "0"}
             className="w-28 tabular-nums"
             value={text}
             autoFocus={first || saved === null}
