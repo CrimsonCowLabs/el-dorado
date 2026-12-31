@@ -291,6 +291,17 @@ describe("ChartWidget orders from a right-click (#215)", () => {
     expect(screen.queryByRole("menuitem", { name: /^Buy|^Sell|^Orders/ })).toBeNull();
   });
 
+  it("closes an open ticket when a Bar Replay starts, and it doesn't come back after", async () => {
+    await show();
+    rightClickAt(100);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Buy AAPL limit at 100.00…" }));
+    await waitFor(() => expect(field("Symbol").value).toBe("AAPL"));
+    fireEvent.click(screen.getByRole("button", { name: "Replay" }));
+    expect(screen.queryByRole("dialog", { name: "Order ticket for AAPL" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Replay" }));
+    expect(screen.queryByRole("dialog", { name: "Order ticket for AAPL" })).toBeNull();
+  });
+
   it("offers no order while a Bar Replay's bar is being picked", async () => {
     await show();
     fireEvent.click(screen.getByRole("button", { name: "Replay" }));

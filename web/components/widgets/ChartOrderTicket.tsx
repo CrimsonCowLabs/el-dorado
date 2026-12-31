@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { apiGet } from "../../lib/api";
 import { chartOrderChoices, chartOrderLabel, type ChartOrderChoice } from "../../lib/chartOrders";
 import type { BrokerSummary, Portfolio } from "../../lib/linkedPortfolio";
-import { orderablePortfolios, viewOnlyNotice, type BrokerLimits, type OrderTicketForm } from "../../lib/orderTicket";
+import { NO_LINKED_PORTFOLIO_NOTICE, orderablePortfolios, viewOnlyNotice, type BrokerLimits, type OrderTicketForm } from "../../lib/orderTicket";
 import { OrderTicket } from "./OrderTicketWidget";
 
 /**
@@ -43,7 +43,7 @@ export function ChartOrderItems({
     const viewOnly = viewOnlyNotice(portfolios, brokers);
     return viewOnly
       ? notice("Orders: view only", viewOnly)
-      : notice("Orders: link an account", "Orders go to a Linked Portfolio. Link a Broker account in the Portfolio widget (LINK ACCOUNT) first.");
+      : notice("Orders: link an account", NO_LINKED_PORTFOLIO_NOTICE);
   }
   return (
     <>

@@ -15,7 +15,6 @@ import {
   beyondCore,
   canPlace,
   CORE_ONLY,
-  unofferedType,
   effectiveSessions,
   EMPTY_MULTI_LEG_TICKET,
   EMPTY_TICKET,
@@ -24,6 +23,7 @@ import {
   multiLegOffered,
   needsLimitPrice,
   needsStopPrice,
+  NO_LINKED_PORTFOLIO_NOTICE,
   offeredChoices,
   orderablePortfolios,
   ORDER_TYPE_LABELS,
@@ -35,6 +35,7 @@ import {
   sessionsWarning,
   TIME_IN_FORCE_LABELS,
   tradingSwitchOff,
+  unofferedType,
   viewOnlyNotice,
   withDeclaredSessions,
   withRefusedWarnings,
@@ -357,7 +358,7 @@ export function OrderTicket({ initial = EMPTY_TICKET, askPortfolio = false }: { 
   if (linked.length === 0) {
     return (
       <div className="p-2 dim" data-testid="order-ticket">
-        {viewOnlyNotice(portfolios, brokers) ?? "Orders go to a Linked Portfolio. Link a Broker account in the Portfolio widget (LINK ACCOUNT) first."}
+        {viewOnlyNotice(portfolios, brokers) ?? NO_LINKED_PORTFOLIO_NOTICE}
       </div>
     );
   }

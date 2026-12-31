@@ -265,6 +265,9 @@ export function viewOnlyNotice(...[portfolios, brokers]: Parameters<typeof order
   return portfolios.some((p) => p.link !== null) && orderablePortfolios(portfolios, brokers).length === 0 ? "Your Linked Portfolios are view only: their Brokers take no orders through El Dorado." : null;
 }
 
+/** Why no order can be placed with no Linked Portfolio at all. */
+export const NO_LINKED_PORTFOLIO_NOTICE = "Orders go to a Linked Portfolio. Link a Broker account in the Portfolio widget (LINK ACCOUNT) first.";
+
 /** How the ticket names an Order Environment, always on show. */
 export function environmentLabel(environment: OrderEnvironment): string {
   return environment === "production" ? "PRODUCTION · real money" : "SANDBOX · paper trading";

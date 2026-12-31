@@ -953,6 +953,10 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // Orders from the chart (#215): on an equity as the lines are, not an index, and not during a
   // Bar Replay or the picking of its bar (its prices are then, not now).
   const ordersOffered = brokerLinesOffered && chartTradable(symbol) && replay.mode === "off";
+  // A replay started meanwhile closes an open order ticket: it doesn't come back half filled in after.
+  useEffect(() => {
+    if (replay.mode !== "off") setOrderTicket(null);
+  }, [replay.mode]);
   const brokerLinesLayerRef = useRef<BrokerLinesLayer | null>(null);
 
   // ---- the chart itself: made once, its series and data updated in place ----
