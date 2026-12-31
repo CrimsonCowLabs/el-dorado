@@ -147,6 +147,26 @@ describe("tastytrade option chains", () => {
     expect(chain.puts[0].openInterest).toBeNull();
   });
 
+  it("waits for open interest only a moment once quotes and greeks are in", async () => {
+    const { stream, source } = setup({ waitMs: 4_000, summaryGraceMs: 500 });
+    let answered = false;
+    const pending = source.optionChains({ symbol: "SPY", expiry: "2025-01-17" }).then((chain) => {
+      answered = true;
+      return chain;
+    });
+    await settle();
+    for (const symbol of [".SPY250117C500", ".SPY250117P500"]) {
+      stream.quote(symbol, 3, 3.2);
+      stream.greeks(symbol, 0.2, 0.5);
+    }
+    await vi.advanceTimersByTimeAsync(499);
+    expect(answered).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    const chain = await pending;
+    expect(chain.calls[0]).toMatchObject({ bid: 3, ask: 3.2 });
+    expect(chain.calls[0]).not.toHaveProperty("openInterest");
+  });
+
   it("says a chain is delayed when the session's quote token is for the delayed feed, or there is none yet", async () => {
     for (const feedDelayed of [true, null]) {
       const { stream, source } = setup();

@@ -8,11 +8,13 @@
 // prices, greeks and open interest come from DXLink Quote, Greeks and Summary events on the
 // plugin's one session, for the `strikesPerChain` strikes nearest the underlying's price only
 // (each strike a call and a put, each contract three subscriptions), so a chain of hundreds of
-// strikes doesn't become hundreds of subscriptions. Only the streamed contracts are in the answer: the core caches it
-// as the whole chain for a minute, and a row with no price can't even have its delta worked
-// out. A call answers once every streamed contract has its quote, greeks and summary, or
-// at `waitMs` with whatever has arrived, leaving out what hasn't; if nothing at all has, it
-// fails, so the core asks the built-in sources.
+// strikes doesn't become hundreds of subscriptions. Only the streamed contracts are in the
+// answer: the core caches it as the whole chain for a minute, and a row with no price can't
+// even have its delta worked out. A call answers once every streamed contract has its quote
+// and greeks, or at `waitMs` with whatever has arrived, leaving out what hasn't; if nothing at
+// all has, it fails, so the core asks the built-in sources. Open interest (from Summary) is
+// waited for only `summaryGraceMs` more, within `waitMs`, so a feed that sends no Summary for
+// a contract costs a moment, not the whole wait.
 //
 // Like the quote source, a contract nobody has asked for in `idleMs` is unsubscribed, at most
 // `maxContracts` stream at once, and values from before a dropped session are never served.
@@ -30,6 +32,8 @@ import { TastytradeError } from "./tastytradeApi.js";
 const DEFAULT_WAIT_MS = 4_000;
 /** How long a chain call waits for the underlying's price before choosing strikes without it. */
 const UNDERLYING_WAIT_MS = 1_500;
+/** How long, once every contract has its quote and greeks, a chain call waits on for open interest. */
+const DEFAULT_SUMMARY_GRACE_MS = 500;
 /** The strikes streamed per chain, nearest the money. */
 const DEFAULT_STRIKES_PER_CHAIN = 40;
 /** The most option contracts streamed at once (three subscriptions each). */
@@ -116,6 +120,7 @@ function toContract(strike, latest) {
  *   createStream: (onEvent: (event: import("./dxlink.js").DxEvent) => void) => import("./dxlink.js").DxLinkConsumer;
  *   underlyingPrice: (symbol: string) => Promise<number | null>;
  *   waitMs?: number;
+ *   summaryGraceMs?: number;
  *   strikesPerChain?: number;
  *   maxContracts?: number;
  *   idleMs?: number;
@@ -128,6 +133,7 @@ export function createOptionChainSource({
   createStream,
   underlyingPrice,
   waitMs = DEFAULT_WAIT_MS,
+  summaryGraceMs = DEFAULT_SUMMARY_GRACE_MS,
   strikesPerChain = DEFAULT_STRIKES_PER_CHAIN,
   maxContracts = DEFAULT_MAX_CONTRACTS,
   idleMs = DEFAULT_IDLE_MS,
@@ -232,13 +238,18 @@ export function createOptionChainSource({
   }
 
   /**
-   * Resolves once every one of `symbols` has its quote, greeks and summary, or at `deadline`.
+   * Resolves once every one of `symbols` has the values `has` asks for, or at `deadline`.
    * @param {string[]} symbols
+   * @param {(values: Latest) => unknown} has
    * @param {number} deadline
    */
-  function waitForValues(symbols, deadline) {
-    const ready = () => symbols.every((s) => latest.get(s)?.quote && latest.get(s)?.greeks && latest.get(s)?.summary);
-    if (ready()) return Promise.resolve();
+  function waitForValues(symbols, has, deadline) {
+    const ready = () =>
+      symbols.every((s) => {
+        const values = latest.get(s);
+        return values !== undefined && has(values);
+      });
+    if (ready() || deadline <= now()) return Promise.resolve();
     return new Promise((resolve) => {
       const done = () => {
         clearTimeout(timer);
@@ -288,7 +299,8 @@ export function createOptionChainSource({
         }
       }
       subscribe();
-      await waitForValues(streamed, deadline);
+      await waitForValues(streamed, (v) => v.quote && v.greeks, deadline);
+      await waitForValues(streamed, (v) => v.summary, Math.min(deadline, now() + summaryGraceMs));
       if (!streamed.some((s) => latest.has(s))) {
         throw new Error(`tastytrade sent no quotes or greeks for ${symbol}'s ${expiration} options in time.`);
       }
