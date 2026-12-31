@@ -104,7 +104,7 @@ import {
   type ReplayAction,
   type ReplaySpeed,
 } from "../../lib/chartReplay";
-import { chartTimeOptions } from "../../lib/chartTime";
+import { chartTimeOptions, hasIntradayBars } from "../../lib/chartTime";
 import { CANVAS } from "../../lib/chartCanvas";
 import { CHART_TYPE_LABEL, CHART_TYPES, DOWN, HIGH_LOW, heikinAshi, LINE_COLOR, nextHeikinAshi, priceSeriesData, UP } from "../../lib/chartTypes";
 import { useDrawingsStore } from "../../lib/drawingsStore";
@@ -126,6 +126,8 @@ import { FillLayer } from "./chartFillLayer";
 import ChartIndicatorsDialog from "./ChartIndicatorsDialog";
 import { LevelsLayer } from "./chartLevelsLayer";
 import { OverlayLayer } from "./chartOverlayLayer";
+import { TradesLayer } from "./chartTradesLayer";
+import { entryBeforeBars, placeTrades, tradeMarker, tradeRange, useBacktestChart } from "../../lib/backtestChart";
 import ChartOverlaysMenu from "./ChartOverlaysMenu";
 import { ProfileLayer } from "./chartProfileLayer";
 import ChartSymbolSearch from "./ChartSymbolSearch";
@@ -803,6 +805,24 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     return out;
   }, [shownOverlays, overlayResults, levelOverlays, levelResults]);
   const overlayLayerRef = useRef<OverlayLayer | null>(null);
+  // ---- a Backtest's trades (#205): the Backtest widget's last run of this symbol, marked unless switched off here ----
+  const shownBacktest = useBacktestChart((s) => s.bySymbol[symbol]);
+  const tradesOn = state.backtestTrades && !!shownBacktest;
+  const tradeMarks = useMemo(
+    () => (tradesOn && shownBacktest ? placeTrades(shownBacktest.trades, drawn.map((c) => c.time), Date.now() / 1000) : []),
+    [tradesOn, shownBacktest, drawn]
+  );
+  const tradesLayerRef = useRef<TradesLayer | null>(null);
+  // A trade picked in the report, to scroll to once its bars are loaded: only one picked while
+  // this chart is open, and only while it marks the trades.
+  const tradeFocus = useBacktestChart((s) => s.focus);
+  const seenFocusRef = useRef(tradeFocus?.nonce ?? 0);
+  const [pendingTrade, setPendingTrade] = useState<number | null>(null);
+  useEffect(() => {
+    if (!tradeFocus || tradeFocus.nonce === seenFocusRef.current) return;
+    seenFocusRef.current = tradeFocus.nonce;
+    if (tradeFocus.symbol === symbol && tradesOn) setPendingTrade(tradeFocus.tradeId);
+  }, [tradeFocus, symbol, tradesOn]);
   // The marker the pointer is over, or that was tapped (`pinned`), whose events are shown.
   const [overlayTip, setOverlayTip] = useState<{ spot: MarkerSpot; pinned: boolean } | null>(null);
 
@@ -906,6 +926,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     const unmountDrawings = mountDrawings(chart);
     overlayLayerRef.current = new OverlayLayer(chart);
     levelsLayerRef.current = new LevelsLayer(chart);
+    tradesLayerRef.current = new TradesLayer(chart);
     profileLayerRef.current = new ProfileLayer();
 
     // The pointer is over this chart: its crosshair is the User's, for the group to follow.
@@ -1022,6 +1043,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       unmountDrawings();
       overlayLayerRef.current = null;
       levelsLayerRef.current = null;
+      tradesLayerRef.current = null;
       profileLayerRef.current = null;
       chart.remove();
       chartRef.current = null;
@@ -1137,6 +1159,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     showDrawings(set.price, drawn);
     overlayLayerRef.current?.attachTo(set.price);
     levelsLayerRef.current?.attachTo(set.price);
+    tradesLayerRef.current?.attachTo(set.price);
     // Reset the live-tick baseline to the fresh authoritative last candle —
     // this is what reconciles any in-progress live ticks with the server data.
     lastMergedCandleRef.current = drawn[drawn.length - 1] ?? null;
@@ -1289,6 +1312,49 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       drawn.map((c) => c.time)
     );
   }, [shownLevels, drawn, structureKey, hasBars]);
+
+  // A Backtest's trades (#205), set after the series above are (re)built; the one picked last in
+  // the report drawn in amber.
+  useEffect(() => {
+    tradesLayerRef.current?.setMarks(tradeMarks, drawn.length - 1);
+  }, [tradeMarks, drawn, structureKey, hasBars]);
+  const focusedTrade = tradeFocus && tradeFocus.symbol === symbol ? tradeFocus.tradeId : null;
+  useEffect(() => {
+    tradesLayerRef.current?.setFocused(focusedTrade);
+  }, [focusedTrade, hasBars]);
+  // A trade picked in the report is scrolled to, keeping the zoom: centred where it fits, else its
+  // entry near the left edge. One whose entry is before the bars loaded loads older bars until it
+  // is among them; on intraday bars, whose every bar would have to be loaded back to it, the chart
+  // goes to the Backtest's own 1D Bar Interval instead. The Bar Interval changes for nothing else.
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (pendingTrade === null || !chart || drawn.length === 0) return;
+    const trade = shownBacktest?.trades.find((t) => t.id === pendingTrade);
+    if (!trade || !tradesOn) {
+      setPendingTrade(null);
+      return;
+    }
+    const times = drawn.map((c) => c.time);
+    if (entryBeforeBars(trade, times)) {
+      if (hasIntradayBars(drawn)) chooseIntervalRef.current("1D");
+      else if (!older.exhausted) loadOlderRef.current();
+      else setPendingTrade(null);
+      return;
+    }
+    setPendingTrade(null);
+    const mark = tradeMarker(times, Date.now() / 1000)(trade);
+    // Its entry is after the bars a replay shows.
+    if (mark.entry === null) return;
+    const target = tradeRange(mark.entry, mark.exit, chart.timeScale().getVisibleLogicalRange(), times.length);
+    userMovedRef.current = true;
+    userDrivingRef.current = false;
+    pendingViewRef.current = null;
+    pendingRoomRef.current = false;
+    roomViewRef.current = null;
+    setOverlayTip(null);
+    chart.timeScale().setVisibleLogicalRange(target);
+    saveViewSoon();
+  }, [pendingTrade, drawn, shownBacktest, tradesOn, older.exhausted, saveViewSoon]);
 
   // A marker's events show while the pointer is over it, and from a tap or click until the next
   // one elsewhere.
@@ -1638,6 +1704,18 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           onTogglePart={(key, part) => save(toggleOverlayPart(state, key, part))}
           onChoose={(key, choice) => save(setOverlayChoice(state, key, choice))}
         />
+        {shownBacktest && (
+          <button
+            type="button"
+            className={`chart-btn ${state.backtestTrades ? "active" : ""}`}
+            aria-pressed={state.backtestTrades}
+            aria-label="Backtest trades"
+            title={`The Backtest's ${shownBacktest.trades.length} ${shownBacktest.side} trade${shownBacktest.trades.length === 1 ? "" : "s"} on ${symbol}, marked on this chart`}
+            onClick={() => save({ ...stateRef.current, backtestTrades: !stateRef.current.backtestTrades })}
+          >
+            Trades
+          </button>
+        )}
         <button
           type="button"
           className={`chart-btn ${replay.mode !== "off" ? "active" : ""}`}

@@ -174,6 +174,15 @@ table.data-table tbody tr:hover {
   background: #1a1a1a;
   cursor: pointer;
 }
+/* A Backtest's trade picked to show on the charts (#205). */
+table.data-table tbody tr.backtest-trade.active {
+  background: rgba(255, 176, 32, 0.12);
+}
+.backtest-trade-show {
+  color: var(--amber);
+  font: inherit;
+  text-decoration: underline dotted;
+}
 
 .flash-white {
   border-radius: 2px;

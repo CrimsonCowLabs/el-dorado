@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { BacktestResult } from "../../lib/backtest";
+import { useBacktestChart } from "../../lib/backtestChart";
 import { useTerminal, type WidgetInstance } from "../../store/terminal";
 import BacktestWidget from "./BacktestWidget";
 
@@ -95,6 +96,7 @@ beforeEach(() => {
   drawn.data = [];
   answer = () => new Response(JSON.stringify(RESULT));
   useTerminal.setState({ activeSymbol: "AAPL" });
+  useBacktestChart.setState({ bySymbol: {}, focus: null });
 });
 afterEach(() => {
   cleanup();
@@ -161,5 +163,25 @@ describe("BacktestWidget", () => {
     fireEvent.change(screen.getByLabelText("Shares"), { target: { value: "100" } });
     fireEvent.click(screen.getByRole("button", { name: "Run" }));
     expect((await screen.findByRole("alert")).textContent).toBe("No Price Bars for AAPL.");
+  });
+
+  it("puts its run's trades up for the charts of the symbol, scrolls them to a trade clicked, and takes them down when it goes (#205)", async () => {
+    const { unmount } = show();
+    await screen.findAllByRole("option", { name: "SMA" });
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    const report = await screen.findByLabelText("Backtest report");
+    expect(useBacktestChart.getState().bySymbol.AAPL).toMatchObject({ owner: "w-backtest", side: "long", trades: RESULT.trades });
+
+    fireEvent.click(within(report).getByRole("button", { name: "Show trade 2 on the chart" }));
+    expect(useBacktestChart.getState().focus).toMatchObject({ symbol: "AAPL", tradeId: 2 });
+    const rows = within(within(report).getByRole("table", { name: "Trades" })).getAllByRole("row").slice(1);
+    await waitFor(() => expect(rows[1].classList.contains("active")).toBe(true));
+    expect(rows[0].classList.contains("active")).toBe(false);
+    // A click anywhere on the row does it too.
+    fireEvent.click(rows[0]);
+    expect(useBacktestChart.getState().focus).toMatchObject({ tradeId: 1 });
+
+    unmount();
+    expect(useBacktestChart.getState()).toMatchObject({ bySymbol: {}, focus: null });
   });
 });

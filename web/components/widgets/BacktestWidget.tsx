@@ -15,6 +15,7 @@ import {
   type BacktestResult,
   type BacktestSide,
 } from "../../lib/backtest";
+import { useBacktestChart } from "../../lib/backtestChart";
 import { CANVAS } from "../../lib/chartCanvas";
 import { LINE_COLOR } from "../../lib/chartTypes";
 import { fetchIndicators } from "../../lib/indicatorsApi";
@@ -29,6 +30,9 @@ import ConditionListFields, { useConditionRows, type ConditionRows } from "../al
  * the widget's symbol's stored 1D Price Bars in a range. Long or short, one position at a time, a
  * fixed number of shares, filled at the next bar's open with slippage and a commission. It reports
  * the summary figures, draws the equity curve and lists every trade.
+ *
+ * Its last run's trades are marked on every chart of the run's symbol (#205, backtestChart.ts)
+ * while the report shows, and a trade clicked in the list scrolls those charts to it.
  */
 export default function BacktestWidget({ widget }: { widget: WidgetInstance }) {
   const symbol = useWidgetSymbol(widget);
@@ -43,7 +47,11 @@ export default function BacktestWidget({ widget }: { widget: WidgetInstance }) {
   const exit = useConditionRows(DEFAULT_EXIT);
   const { data: infos } = useQuery({ queryKey: ["indicators"], queryFn: fetchIndicators, staleTime: 30_000 });
   const options = useMemo(() => (infos ? indicatorLineOptions(infos) : null), [infos]);
-  const run = useMutation({ mutationFn: runBacktest });
+  const showOnCharts = useBacktestChart((s) => s.show);
+  const dropFromCharts = useBacktestChart((s) => s.drop);
+  const run = useMutation({ mutationFn: runBacktest, onSuccess: (result) => showOnCharts(widget.id, result) });
+  // The charts' trades go with the widget, as its report does.
+  useEffect(() => () => dropFromCharts(widget.id), [dropFromCharts, widget.id]);
 
   const numbers = { quantity: Number(quantity), commission: Number(commission), slippagePercent: Number(slippage), capital: Number(capital) };
   const settingsProblem =
@@ -154,6 +162,8 @@ const signed = (value: number) => (value > 0 ? "up" : value < 0 ? "down" : "");
 /** A run's report: the summary figures, the equity curve and every trade. */
 function BacktestReport({ result }: { result: BacktestResult }) {
   const { summary: s } = result;
+  const focusTrade = useBacktestChart((st) => st.focusTrade);
+  const focused = useBacktestChart((st) => (st.focus?.symbol === result.symbol ? st.focus.tradeId : null));
   return (
     <div className="flex flex-col gap-1" aria-label="Backtest report">
       <p className="px-2 dim" role="status">
@@ -188,8 +198,12 @@ function BacktestReport({ result }: { result: BacktestResult }) {
         </thead>
         <tbody>
           {result.trades.map((t) => (
-            <tr key={t.id} data-trade-id={t.id}>
-              <td>{t.id}</td>
+            <tr key={t.id} data-trade-id={t.id} className={`backtest-trade ${focused === t.id ? "active" : ""}`} onClick={() => focusTrade(result.symbol, t.id)}>
+              <td>
+                <button type="button" className="backtest-trade-show" aria-label={`Show trade ${t.id} on the chart`} title={`Scroll ${result.symbol}'s charts to this trade`}>
+                  {t.id}
+                </button>
+              </td>
               <td>{formatBarDate(t.entryTime)}</td>
               <td className="tabular-nums">{formatAlertPrice(t.entryPrice)}</td>
               <td className={t.open ? "amber" : undefined}>{t.exitTime === null ? "open" : formatBarDate(t.exitTime)}</td>
@@ -200,7 +214,11 @@ function BacktestReport({ result }: { result: BacktestResult }) {
           ))}
         </tbody>
       </table>
-      {result.trades.length === 0 && <p className="p-2 dim">No trade: the entry rule never held with a bar after it.</p>}
+      {result.trades.length === 0 ? (
+        <p className="p-2 dim">No trade: the entry rule never held with a bar after it.</p>
+      ) : (
+        <p className="px-2 dim">The trades are marked on {result.symbol}&apos;s charts (switched off with a chart&apos;s Trades); click one to scroll them to it.</p>
+      )}
       {s.openTrade && <p className="px-2 dim">The open trade is marked to the last close, its exit commission not paid.</p>}
     </div>
   );

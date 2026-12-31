@@ -120,6 +120,11 @@ export type ChartState = {
   compare: string[];
   /** The visible-range volume profile (#169): shown or not, and how many price rows it has. */
   volumeProfile: VolumeProfileSettings;
+  /**
+   * Whether the chart marks a Backtest's trades (#205) when the Backtest widget has run its
+   * symbol: on to start with, switched off here for this chart alone.
+   */
+  backtestTrades: boolean;
 };
 
 export type VolumeProfileSettings = { on: boolean; rows: number };
@@ -149,6 +154,7 @@ export const DEFAULT_CHART_STATE: ChartState = {
   overlaySettings: {},
   compare: [],
   volumeProfile: { on: false, rows: DEFAULT_PROFILE_ROWS },
+  backtestTrades: true,
 };
 
 /** The most Chart Overlays one chart keeps turned on. */
@@ -305,6 +311,7 @@ export function readChartState(raw: unknown): ChartState {
     overlaySettings: readOverlaySettings(raw.overlaySettings),
     compare: readCompare(raw.compare),
     volumeProfile: readVolumeProfile(raw.volumeProfile),
+    backtestTrades: typeof raw.backtestTrades === "boolean" ? raw.backtestTrades : d.backtestTrades,
   };
 }
 

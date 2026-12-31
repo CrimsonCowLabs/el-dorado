@@ -102,8 +102,6 @@ function lastAtOrBelow<T>(list: readonly T[], v: T): number {
   return found;
 }
 
-type Placement = { logical: number; ahead: boolean };
-
 /**
  * Which day each drawn bar (`times`, ascending) holds, as a day is matched to it: its New York day
  * for intraday bars; for daily and longer ones the period of the day it starts (the day at 1D, its
@@ -117,14 +115,19 @@ export function barPeriods(times: readonly number[]): { intraday: boolean; days:
   return { intraday, days: times.map(intraday ? newYorkDay : (t) => periodOf(utcDay(t))), periodOf };
 }
 
+type Placement = { logical: number; ahead: boolean };
+
 /**
- * Where each shown Chart Overlay's events go among the drawn bars (`times`, ascending), as one
- * marker per overlay and bar. `now` (UTC epoch seconds) tells an event still to come from one
- * whose bar isn't loaded yet.
+ * Where a day's or a moment's event goes among the drawn bars (`times`, ascending), as the Chart
+ * Overlays place their events, whatever the Bar Interval; null before the first bar. `now` (UTC
+ * epoch seconds) tells an event still to come from one whose bar isn't loaded yet. A Backtest's
+ * trades (#205) are placed by their days with it too.
  */
-export function placeOverlayEvents(shown: readonly OverlayEvents[], times: readonly number[], now: number): OverlayGroup[] {
+export function eventPlacer(
+  times: readonly number[],
+  now: number
+): { placeDay: (eventDay: string) => Placement | null; placeTime: (time: number) => Placement | null } {
   const n = times.length;
-  if (n === 0) return [];
   const { intraday, days, periodOf } = barPeriods(times);
   const index = timeIndex(times);
   const today = newYorkDay(now);
@@ -137,6 +140,7 @@ export function placeOverlayEvents(shown: readonly OverlayEvents[], times: reado
   };
 
   const placeDay = (eventDay: string): Placement | null => {
+    if (n === 0) return null;
     const day = periodOf(eventDay);
     if (day < days[0]) return null;
     const j = lastAtOrBelow(days, day);
@@ -159,6 +163,7 @@ export function placeOverlayEvents(shown: readonly OverlayEvents[], times: reado
   };
 
   const placeTime = (time: number): Placement | null => {
+    if (n === 0) return null;
     if (!intraday) return placeDay(newYorkDay(time));
     const j = lastAtOrBelow(times, time);
     if (j < 0) return null;
@@ -168,6 +173,18 @@ export function placeOverlayEvents(shown: readonly OverlayEvents[], times: reado
     }
     return { logical: j, ahead: false };
   };
+
+  return { placeDay, placeTime };
+}
+
+/**
+ * Where each shown Chart Overlay's events go among the drawn bars (`times`, ascending), as one
+ * marker per overlay and bar. `now` (UTC epoch seconds) tells an event still to come from one
+ * whose bar isn't loaded yet.
+ */
+export function placeOverlayEvents(shown: readonly OverlayEvents[], times: readonly number[], now: number): OverlayGroup[] {
+  if (times.length === 0) return [];
+  const { placeDay, placeTime } = eventPlacer(times, now);
 
   const groups = new Map<string, OverlayGroup>();
   shown.forEach(({ info, events }, lane) => {
