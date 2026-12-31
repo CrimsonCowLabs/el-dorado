@@ -20,6 +20,7 @@ import { GET_VALUATION_HISTORY_TOOL, runGetValuationHistoryTool } from "./valuat
 import { PROPOSE_STATEMENT_IMPORT_TOOL, runProposeStatementImportTool } from "./statementTools.js";
 import { GET_SETTINGS_TOOL, runGetSettingsTool } from "./settingsTools.js";
 import { GET_APP_HELP_TOOL, runGetAppHelpTool } from "./helpTools.js";
+import { PROPOSE_SETTING_CHANGE_TOOL, runProposeSettingChangeTool } from "./setSettingTools.js";
 import { RECORD_BROKER_FILLS_TOOL, runRecordBrokerFillsTool } from "./brokerFillTools.js";
 
 export const aiToolRegistry = createAiToolRegistry();
@@ -49,3 +50,5 @@ aiToolRegistry.register({ def: RECORD_BROKER_FILLS_TOOL, run: runRecordBrokerFil
 aiToolRegistry.register({ def: GET_SETTINGS_TOOL, run: runGetSettingsTool });
 // App Help: steps in the app's own labels and a link, read-only, also for each change ADR-0030 refuses (#221).
 aiToolRegistry.register({ def: GET_APP_HELP_TOOL, run: runGetAppHelpTool });
+// And changed only as a SET_SETTING Pending Action, never more powerful, never a secret (ADR-0030, #222).
+aiToolRegistry.register({ def: PROPOSE_SETTING_CHANGE_TOOL, run: runProposeSettingChangeTool });

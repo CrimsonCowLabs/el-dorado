@@ -115,7 +115,16 @@ function isServed(name: SettingName): boolean {
 /** Whether the request's User may read and write `name`: an Admin every Setting, anyone else
  * only their own (per-User) ones. */
 function mayUse(req: Request, name: SettingName): boolean {
-  return isPerUser(name) || isAdmin(req);
+  return mayChange(actorOf(req), name);
+}
+
+/** Who saves Settings: the User, and whether they are an Admin. */
+export type SettingsActor = { id: number; admin: boolean };
+
+const actorOf = (req: Request): SettingsActor => ({ id: currentUser(req).id, admin: isAdmin(req) });
+
+function mayChange(actor: SettingsActor, name: SettingName): boolean {
+  return isPerUser(name) || actor.admin;
 }
 
 /** Every served Setting the request's User may see, as they have it: a per-User one (the
@@ -130,22 +139,23 @@ function listSettingViews(req: Request): SettingView[] {
     });
 }
 
-type Change = { name: SettingName; value: string };
+export type SettingChange = { name: SettingName; value: string };
 
 /** Validates a PUT body into the changes to save, or an HTTP error: 403 when it names one of the
- * server's Settings and the User isn't an Admin. Never echoes a value. */
-function parseChanges(req: Request): { changes: Change[] } | { status: number; error: string } {
-  const body: unknown = req.body;
-  const userId = currentUser(req).id;
+ * server's Settings and the User isn't an Admin. Never echoes a value. The Settings board's PUT
+ * and a confirmed SET_SETTING Pending Action (#222) both save through it and saveSettingChanges,
+ * so they validate, refuse an env-set value and have the same side effects alike. */
+export function parseSettingChanges(body: unknown, actor: SettingsActor): { changes: SettingChange[] } | { status: number; error: string } {
+  const userId = actor.id;
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     return { status: 400, error: "Expected an object of Setting names to string values (or null to clear)." };
   }
-  const changes: Change[] = [];
+  const changes: SettingChange[] = [];
   for (const [name, raw] of Object.entries(body)) {
     if (!isSettingName(name) || !isServed(name)) {
       return { status: 400, error: `${name} can't be changed here.` };
     }
-    if (!mayUse(req, name)) return { status: 403, error: ADMIN_ONLY_ERROR };
+    if (!mayChange(actor, name)) return { status: 403, error: ADMIN_ONLY_ERROR };
     if (raw !== null && typeof raw !== "string") {
       return { status: 400, error: `${name} must be a string, or null to clear it.` };
     }
@@ -189,13 +199,17 @@ settingsRouter.get("/ai", (req, res) => {
   res.json(body);
 });
 
-settingsRouter.put("/", (req, res) => {
-  const parsed = parseChanges(req);
-  if ("error" in parsed) return res.status(parsed.status).json({ error: parsed.error });
-  const userId = currentUser(req).id;
-  for (const { name, value } of parsed.changes) setStoredSetting(name, value, userId);
+/** Saves changes parseSettingChanges accepted, as `userId`'s where a Setting is per-User. */
+export function saveSettingChanges(changes: readonly SettingChange[], userId: number): void {
+  for (const { name, value } of changes) setStoredSetting(name, value, userId);
   // Saving an LLM Provider row forgets its on-load answer, so the board's next load checks again (#88).
-  if (parsed.changes.some(({ name }) => LLM_SETTING_NAMES.has(name))) forgetLlmOnLoadChecks(userId);
+  if (changes.some(({ name }) => LLM_SETTING_NAMES.has(name))) forgetLlmOnLoadChecks(userId);
+}
+
+settingsRouter.put("/", (req, res) => {
+  const parsed = parseSettingChanges(req.body, actorOf(req));
+  if ("error" in parsed) return res.status(parsed.status).json({ error: parsed.error });
+  saveSettingChanges(parsed.changes, currentUser(req).id);
   res.json({ settings: listSettingViews(req) });
 });
 

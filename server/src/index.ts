@@ -3,7 +3,7 @@ import cors from "cors";
 import { marketRouter } from "./routes/market.js";
 import { portfolioRouter } from "./routes/portfolio.js";
 import { memoryRouter } from "./routes/memory.js";
-import { pendingActionsRouter } from "./routes/pendingActions.js";
+import { pendingActionsRouter, settingPendingActionsRouter } from "./routes/pendingActions.js";
 import { brokersRouter } from "./routes/brokers.js";
 import { auditLogRouter } from "./routes/auditLog.js";
 import { aiRouter } from "./routes/ai.js";
@@ -234,6 +234,8 @@ app.use(
 // Portfolio data and the paid AI endpoint require a shared secret; see auth.ts.
 app.use("/api/portfolios", requireApiKey, portfolioRouter);
 app.use("/api/portfolios", requireApiKey, pendingActionsRouter);
+// A User's Pending Actions that are no Portfolio's: SET_SETTING (#222).
+app.use("/api/pending-actions", requireApiKey, settingPendingActionsRouter);
 app.use("/api/portfolios", requireApiKey, ordersRouter);
 // Pending Orders the AI assistant proposed, for the user to confirm or reject (ADR-0011, eodgooch/OpenTerminal#202).
 app.use("/api/pending-orders", requireApiKey, pendingOrdersRouter);

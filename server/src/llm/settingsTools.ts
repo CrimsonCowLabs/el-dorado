@@ -17,7 +17,12 @@
 // The values are read with the readers the Settings API serves the board from (config.ts's
 // resolveSetting, plugins/settings.ts's resolveDeclaredPluginSetting, the kept checks), never
 // resolved a second way.
-import { SETTINGS_GROUPS, settingsItemNamed, type CatalogueSetting, type SettingsCatalogueItem } from "@crimsoncowlabs/el-dorado-settings-catalogue";
+import {
+  SETTINGS_GROUPS,
+  settingsItemNamed,
+  TRADE_GRANT_GIVEN,
+  TRADE_GRANT_NOT_GIVEN,
+  type CatalogueSetting, type SettingsCatalogueItem } from "@crimsoncowlabs/el-dorado-settings-catalogue";
 import type { CurrentUser } from "../auth.js";
 import {
   getSetting,
@@ -53,7 +58,9 @@ export const GET_SETTINGS_TOOL: ToolDef = {
     "one item by its id, link or name; omit it for every item. A secret is only set or not set: you never see its " +
     "value, so never ask the User for one or accept one typed in chat; they enter it on its settings item. Always " +
     "give the item's link as a Markdown link, e.g. [Trading Switch](/settings/trading-switch), which the chat " +
-    "shows as a link to it. This only reads: it changes nothing.",
+    "shows as a link to it. The User may change a setting themselves between messages, so read it again here " +
+    "each time it matters rather than going by an earlier answer. This only reads: it changes nothing; to change " +
+    "one, use propose_setting_change.",
   parameters: {
     type: "object",
     properties: {
@@ -245,7 +252,9 @@ function readSetting(
     }
     case "trade-grant":
       // Each User's own, with no env var.
-      return [{ name: "tradeGrant", label: "Trade Grant", source: "Own", value: getTradeGrant(userId, setting.pluginId) ? "given" : "not given" }];
+      return [
+        { name: "tradeGrant", label: "Trade Grant", source: "Own", value: getTradeGrant(userId, setting.pluginId) ? TRADE_GRANT_GIVEN : TRADE_GRANT_NOT_GIVEN },
+      ];
   }
 }
 

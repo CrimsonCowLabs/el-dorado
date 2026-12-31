@@ -14,7 +14,7 @@
 // - one of the app's pages (the Workspace, Accounts), by its TopBar tab.
 // A non-Admin never gets steps on a Server item: they are told an Admin has to make the change.
 
-import { BROKER_PREFIX, PLUGIN_PREFIX, fixedSettingsItem, settingsItemNamed, isBrokerPlugin, pluginBoardName, settingsCatalogue, settingsItemHref } from "./index.js";
+import { BROKER_PREFIX, ORDER_ENVIRONMENT, PLUGIN_PREFIX, fixedSettingsItem, settingsItemNamed, isBrokerPlugin, pluginBoardName, settingsCatalogue, settingsItemHref } from "./index.js";
 
 /**
  * Labels the app shows, which the steps name. Each is rendered from here by the component that
@@ -61,9 +61,6 @@ export const APP_LABELS = Object.freeze({
 
 /** The paths of the app's pages the steps link to, which the web app's pages are at (web/lib/appPages.ts). */
 export const APP_PATHS = Object.freeze({ WORKSPACE: "/", ACCOUNTS: "/accounts" });
-
-/** The key of a Broker's Order Environment Plugin Setting (tastytrade's), and its two values. */
-const ORDER_ENVIRONMENT = "order_environment";
 
 /** @typedef {import("./help.js").HelpPart} HelpPart */
 /** @typedef {import("./help.js").HelpStep} HelpStep */
@@ -270,6 +267,34 @@ export function helpTopic(id) {
 export const REFUSED_CHANGES = Object.freeze(
   HELP_TOPICS.flatMap((t) => (t.refused ? [Object.freeze({ change: t.refused, topic: t.id })] : []))
 );
+
+/**
+ * Whether ADR-0030 refuses the AI assistant a change (#222): to `setting`, one of `item`'s, making
+ * it `to`, or to the item itself when no Setting is named. Refused are an item that is about
+ * signing in (its `refusedTopics`), whatever the change, and a Setting with a `refused` direction
+ * set to anything but one of its `onlyTo` values. The answer names the change in the assistant's
+ * words and the topics whose steps the User follows to make it themselves; null when it isn't
+ * refused. Pure, so the server checks it when a SET_SETTING is proposed and again when it is
+ * confirmed, whatever value it was edited to.
+ * @param {import("./index.js").SettingsCatalogueItem} item
+ * @param {import("./index.js").CatalogueSetting | undefined} setting
+ * @param {string | undefined} to
+ * @returns {import("./help.js").RefusedChange | null}
+ */
+export function refusedChange(item, setting, to) {
+  const topics = item.refusedTopics
+    ? [...item.refusedTopics]
+    : setting?.refused && (to === undefined || !setting.refused.onlyTo.includes(to))
+      ? [setting.refused.topic]
+      : [];
+  if (topics.length === 0) return null;
+  const change = topics.map((id) => {
+    const topic = helpTopic(id);
+    if (!topic?.refused) throw new Error(`the settings catalogue refuses a change by a topic that isn't a refused one: ${id}`);
+    return topic.refused;
+  });
+  return { change: change.join(", and "), topics };
+}
 
 const ADMIN_NOTE = "Only an Admin can make this change: ask an Admin to do it.";
 

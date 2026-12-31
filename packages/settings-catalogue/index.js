@@ -13,6 +13,15 @@
 // Most items have a fixed slug. A Broker Plugin's personal item (`brokers/<id>`) and every
 // Plugin's server item (`plugins/<id>`) come from the installed Plugins, their Settings from the
 // Plugin Settings each declared, a `secret` one marked secret.
+//
+// Each Setting and item also says what the AI assistant may not propose of it (ADR-0030): a
+// Setting with `refused` may be proposed only to one of its `onlyTo` values (the safer direction:
+// the Trading Switch off, an Order Environment back to the sandbox, a Trade Grant revoked), and an
+// item with `refusedTopics` (passkeys, password, sessions, API Tokens, Users) not at all. Each names
+// the App Help topic whose steps the User follows instead. A Setting that says where a secret is
+// sent (`sendsSecret`: a provider's base URL, the ntfy topic a token goes to) is treated as the
+// secret is, since changing it would send the secret somewhere else. A new trading or sign-in
+// Setting must be given its refusal here when it is added (ADR-0030).
 
 export const SETTINGS_PATH = "/settings";
 
@@ -25,8 +34,25 @@ export const SETTINGS_GROUPS = Object.freeze([
 export const BROKER_PREFIX = "brokers/";
 export const PLUGIN_PREFIX = "plugins/";
 
-/** @param {string} name @param {boolean} [secret] */
-const core = (name, secret = false) => Object.freeze({ kind: "core", name, secret });
+/** The key of a Broker's Order Environment Plugin Setting (tastytrade's), and the value the AI
+ * assistant may switch it to (ADR-0030). */
+export const ORDER_ENVIRONMENT = "order_environment";
+export const ORDER_ENVIRONMENT_SANDBOX = "sandbox";
+
+/** A Trade Grant's value, as the AI assistant reads and proposes it. */
+export const TRADE_GRANT_GIVEN = "given";
+export const TRADE_GRANT_NOT_GIVEN = "not given";
+
+/** @param {string} topic @param {readonly string[]} onlyTo */
+const refused = (topic, onlyTo) => Object.freeze({ topic, onlyTo: Object.freeze([...onlyTo]) });
+
+/**
+ * @param {string} name @param {boolean} [secret]
+ * @param {{ sendsSecret?: true, refused?: { topic: string, onlyTo: readonly string[] } }} [more]
+ */
+const core = (name, secret = false, more = {}) => Object.freeze({ kind: "core", name, secret, ...more });
+/** A URL a secret is sent to. @param {string} name */
+const sendsSecret = (name) => core(name, false, { sendsSecret: true });
 
 /**
  * The items with a fixed slug, each group's in board order. Broker items go after the Trading
@@ -44,7 +70,7 @@ export const FIXED_SETTINGS_ITEMS = Object.freeze(
         core("LLM_PROVIDER"),
         core("ANTHROPIC_API_KEY", true),
         core("OLLAMA_API_KEY", true),
-        core("OLLAMA_BASE_URL"),
+        sendsSecret("OLLAMA_BASE_URL"),
         core("GROQ_API_KEY", true),
         core("LLM_MODEL"),
       ],
@@ -58,34 +84,39 @@ export const FIXED_SETTINGS_ITEMS = Object.freeze(
         core("OLLAMA_MODEL"),
         core("OLLAMA_VISION_MODEL"),
         core("GROQ_VISION_MODEL"),
-        core("ANTHROPIC_BASE_URL"),
+        sendsSecret("ANTHROPIC_BASE_URL"),
       ],
     },
-    { id: "trading-switch", name: "Trading Switch", group: "personal", settings: [core("TRADING_ENABLED")] },
+    { id: "trading-switch", name: "Trading Switch", group: "personal", settings: [core("TRADING_ENABLED", false, { refused: refused("trading-switch-on", ["false"]) })] },
     {
       id: "alert-delivery",
       name: "Alert delivery",
       group: "personal",
       settings: [
-        core("NTFY_TOPIC_URL"),
+        sendsSecret("NTFY_TOPIC_URL"),
         core("NTFY_ACCESS_TOKEN", true),
         core("TELEGRAM_BOT_TOKEN", true),
         core("TELEGRAM_CHAT_ID"),
       ],
     },
-    { id: "passkeys", name: "Passkeys", group: "personal", settings: [] },
-    { id: "password", name: "Password", group: "personal", settings: [] },
-    { id: "sessions", name: "Sessions", group: "personal", settings: [] },
-    { id: "api-tokens", name: "API Tokens", group: "personal", settings: [] },
+    { id: "passkeys", name: "Passkeys", group: "personal", settings: [], refusedTopics: ["passkeys"] },
+    { id: "password", name: "Password", group: "personal", settings: [], refusedTopics: ["password"] },
+    { id: "sessions", name: "Sessions", group: "personal", settings: [], refusedTopics: ["sessions"] },
+    { id: "api-tokens", name: "API Tokens", group: "personal", settings: [], refusedTopics: ["api-tokens"] },
     { id: "finnhub", name: "Finnhub key", group: "server", settings: [core("FINNHUB_API_KEY", true)] },
     { id: "market-data-order", name: "Market data order", group: "server", settings: [] },
     { id: "license-key", name: "License Key", group: "server", settings: [core("ELDORADO_LICENSE_KEY", true)] },
     { id: "sign-up", name: "Sign-up", group: "server", settings: [core("SIGN_UP_MODE"), core("MAX_USERS")] },
-    { id: "users", name: "Users", group: "server", settings: [] },
+    { id: "users", name: "Users", group: "server", settings: [], refusedTopics: ["users", "admin-role"] },
     { id: "shared-ai", name: "Shared AI", group: "server", settings: [core("SHARED_AI")] },
     { id: "bargo", name: "Bargo key", group: "server", settings: [core("BARGO_API_KEY", true)] },
   ].map((item) =>
-    Object.freeze({ ...item, href: settingsItemHref(item.id), settings: Object.freeze(item.settings) })
+    Object.freeze({
+      ...item,
+      href: settingsItemHref(item.id),
+      settings: Object.freeze(item.settings),
+      ...("refusedTopics" in item ? { refusedTopics: Object.freeze(item.refusedTopics) } : {}),
+    })
   )
 );
 
@@ -139,7 +170,16 @@ export function isBrokerPlugin(plugin) {
 /** @param {import("./index.js").CataloguePlugin} plugin @param {import("./index.js").CataloguePlugin["settings"]} settings */
 const pluginSettings = (plugin, settings) =>
   settings.map((s) =>
-    Object.freeze({ kind: "plugin", pluginId: plugin.id, key: s.key, label: s.label, secret: s.type === "secret", perUser: s.perUser })
+    Object.freeze({
+      kind: "plugin",
+      pluginId: plugin.id,
+      key: s.key,
+      label: s.label,
+      secret: s.type === "secret",
+      perUser: s.perUser,
+      // Production is real money (ADR-0030): only back to the sandbox.
+      ...(s.key === ORDER_ENVIRONMENT ? { refused: refused("order-environment-production", [ORDER_ENVIRONMENT_SANDBOX]) } : {}),
+    })
   );
 
 /** @param {import("./index.js").CataloguePlugin} plugin @returns {import("./index.js").SettingsCatalogueItem} */
@@ -155,7 +195,9 @@ export function brokerSettingsItem(plugin) {
         plugin,
         plugin.settings.filter((s) => s.perUser)
       ),
-      ...(plugin.trades ? [Object.freeze({ kind: "trade-grant", pluginId: plugin.id, secret: false })] : []),
+      ...(plugin.trades
+        ? [Object.freeze({ kind: "trade-grant", pluginId: plugin.id, secret: false, refused: refused("trade-grant-give", [TRADE_GRANT_NOT_GIVEN]) })]
+        : []),
     ]),
   });
 }

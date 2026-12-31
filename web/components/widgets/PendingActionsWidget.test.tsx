@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import PendingActionsWidget, { PendingActionCard, type PendingAction } from "./PendingActionsWidget";
+import PendingActionsWidget, { PendingActionCard, SettingProposalCard, type PendingAction, type SettingPendingAction } from "./PendingActionsWidget";
 
 // What a Pending Action's card shows and sends to the confirm route, server-rendered with
 // renderToStaticMarkup like PendingOrdersWidget.test.tsx. Each card's first mutation is its
@@ -95,5 +95,59 @@ describe("PendingActionCard", () => {
       })
     );
     expect(body).toMatchObject({ strike: 170, spread_id: "spread-1" });
+  });
+});
+
+// SET_SETTING (#222): one of the User's own Settings, no Portfolio's.
+describe("SettingProposalCard", () => {
+  beforeEach(() => {
+    mutations = [];
+    posted.length = 0;
+  });
+
+  const settingAction = (payload: unknown): SettingPendingAction => ({
+    id: 12,
+    operation: "SET_SETTING",
+    status: "pending",
+    payload: JSON.stringify(payload),
+    created_at: "2026-12-31 10:00:00",
+  });
+  const tradingOff = {
+    item: "trading-switch",
+    itemName: "Trading Switch",
+    link: "/settings/trading-switch",
+    setting: "TRADING_ENABLED",
+    label: "TRADING_ENABLED",
+    from: "true",
+    to: "false",
+    choices: ["false"],
+  };
+
+  it("shows the item, linked, the old value and the new one, and confirms the value proposed", async () => {
+    const html = renderToStaticMarkup(<SettingProposalCard pa={settingAction(tradingOff)} />);
+    expect(html).toContain("SET SETTING");
+    expect(html).toContain('href="/settings/trading-switch">Trading Switch</a>');
+    expect(html).toMatch(/TRADING_ENABLED<\/span><span>true<\/span><span class="dim">→<\/span><span class="font-bold">false<\/span>/);
+    expect(html).toContain("CONFIRM");
+    expect(html).toContain("REJECT");
+    await mutations[0].mutationFn();
+    expect(posted.at(-1)).toEqual({ path: "/api/pending-actions/12/confirm", body: { value: "false" } });
+    await mutations[1].mutationFn();
+    expect(posted.at(-1)).toEqual({ path: "/api/pending-actions/12/reject", body: {} });
+  });
+
+  it("can be edited when its Setting takes any value", () => {
+    const html = renderToStaticMarkup(
+      <SettingProposalCard pa={settingAction({ ...tradingOff, item: "alert-delivery", itemName: "Alert delivery", setting: "TELEGRAM_CHAT_ID", label: "TELEGRAM_CHAT_ID", from: null, to: "123", choices: undefined })} />
+    );
+    expect(html).toContain("(not set)");
+    expect(html).toMatch(/<input[^>]*aria-label="New TELEGRAM_CHAT_ID"[^>]*value="123"/);
+  });
+
+  it("is listed in Pending Actions above the Portfolio's, even with none of those", () => {
+    answers = { portfolios: [{ id: 1, name: "Main" }], "pending-actions/1": [], "pending-actions/1/applied": [], "pending-actions/settings": [settingAction(tradingOff)] };
+    const html = renderToStaticMarkup(<PendingActionsWidget />);
+    expect(html).toContain('data-testid="setting-proposal"');
+    expect(html).not.toContain("No Pending Actions");
   });
 });

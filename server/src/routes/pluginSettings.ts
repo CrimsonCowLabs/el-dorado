@@ -191,7 +191,7 @@ export interface PluginView {
   setupSteps?: PluginSetupStepView[];
 }
 
-type Change =
+export type PluginSettingChange =
   | { id: string; enabled: boolean }
   | { id: string; tradeGrant: boolean }
   | { id: string; key: string; value: string; perUser: boolean };
@@ -285,6 +285,8 @@ function parseSettingValue(where: string, setting: PluginSetting, raw: unknown):
   }
   return { value };
 }
+
+type Change = PluginSettingChange;
 
 /** Validates a PUT body from `userId` into the changes to save, or an HTTP error. */
 function parseChanges(
@@ -405,6 +407,39 @@ function saveTradeGrant(userId: number, pluginId: string, granted: boolean): voi
   });
 }
 
+/**
+ * Validates a PUT body from `actor` into the changes to save, or an HTTP error: 403 when it changes
+ * anything of the server's and they aren't an Admin. The Plugins page's PUT and a confirmed
+ * SET_SETTING Pending Action (#222) both save through it and savePluginSettingChanges, so they
+ * validate, refuse an env-set value and audit a Trade Grant alike.
+ */
+export function parsePluginSettingChanges(
+  plugins: readonly LoadedPlugin[],
+  body: unknown,
+  actor: { id: number; admin: boolean }
+): { changes: PluginSettingChange[] } | { status: number; error: string } {
+  const parsed = parseChanges(plugins, body, actor.id);
+  if ("error" in parsed) return parsed;
+  // A Trade Grant and a per-user Setting are the User's own; switching a Plugin and its server
+  // Settings are the server's.
+  const usersOwn = (change: Change) => "tradeGrant" in change || ("perUser" in change && change.perUser);
+  if (!actor.admin && !parsed.changes.every(usersOwn)) return { status: 403, error: ADMIN_ONLY_ERROR };
+  return parsed;
+}
+
+/** Saves changes parsePluginSettingChanges accepted, all or nothing (#90), as the header says. The
+ * Audit Log shares the store's terminal.db, so a Trade Grant's entry is undone with it. */
+export function savePluginSettingChanges(changes: readonly PluginSettingChange[], userId: number): void {
+  inSettingsTransaction(() => {
+    for (const change of changes) {
+      if ("enabled" in change) setPluginEnabled(change.id, change.enabled);
+      else if ("tradeGrant" in change) saveTradeGrant(userId, change.id, change.tradeGrant);
+      else if (change.perUser) setStoredUserPluginSetting(userId, change.id, change.key, change.value);
+      else setStoredPluginSetting(change.id, change.key, change.value);
+    }
+  });
+}
+
 function pluginSettingsRouter(plugins: readonly LoadedPlugin[], registry: MarketDataSourceRegistry): Router {
   const router = Router();
   const list = (req: Request) => ({ plugins: plugins.map((plugin) => view(plugin, currentUser(req))) });
@@ -423,24 +458,9 @@ function pluginSettingsRouter(plugins: readonly LoadedPlugin[], registry: Market
   });
   router.put("/", (req, res) => {
     const userId = currentUser(req).id;
-    const parsed = parseChanges(plugins, req.body, userId);
+    const parsed = parsePluginSettingChanges(plugins, req.body, { id: userId, admin: isAdmin(req) });
     if ("error" in parsed) return res.status(parsed.status).json({ error: parsed.error });
-    // A Trade Grant and a per-user Setting are the User's own; switching a Plugin and its server
-    // Settings are the server's.
-    const usersOwn = (change: Change) => "tradeGrant" in change || ("perUser" in change && change.perUser);
-    if (!isAdmin(req) && !parsed.changes.every(usersOwn)) {
-      return res.status(403).json({ error: ADMIN_ONLY_ERROR });
-    }
-    // All or nothing (#90), as the header says. The Audit Log shares the store's terminal.db, so a
-    // Trade Grant's entry is undone with it.
-    inSettingsTransaction(() => {
-      for (const change of parsed.changes) {
-        if ("enabled" in change) setPluginEnabled(change.id, change.enabled);
-        else if ("tradeGrant" in change) saveTradeGrant(userId, change.id, change.tradeGrant);
-        else if (change.perUser) setStoredUserPluginSetting(userId, change.id, change.key, change.value);
-        else setStoredPluginSetting(change.id, change.key, change.value);
-      }
-    });
+    savePluginSettingChanges(parsed.changes, userId);
     res.json(list(req));
   });
   router.post("/:id/check", async (req, res) => {

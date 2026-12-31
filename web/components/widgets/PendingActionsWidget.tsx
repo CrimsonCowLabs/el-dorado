@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiGet, apiPost } from "../../lib/api";
 import { parseCash } from "../../lib/accountBalances";
+import { SETTINGS_QUERY_KEY } from "../../lib/settingsForm";
 
 type Portfolio = { id: number; name: string };
 
@@ -110,6 +111,93 @@ function CashProposalCard({ pa, pid }: { pa: PendingAction; pid: number }) {
       </div>
       <div className="flex gap-2 items-center">
         <button className="term-btn" disabled={busy || !valid} onClick={() => confirm.mutate()}>
+          CONFIRM
+        </button>
+        <button className="term-btn hover:text-[var(--down)]" disabled={busy} onClick={() => reject.mutate()}>
+          REJECT
+        </button>
+        {confirm.error && <span className="down text-[11px]">{(confirm.error as Error).message}</span>}
+        {reject.error && <span className="down text-[11px]">{(reject.error as Error).message}</span>}
+      </div>
+    </div>
+  );
+}
+
+/** A SET_SETTING Pending Action (#222): one of the User's own Settings, no Portfolio's. */
+export type SettingPendingAction = {
+  id: number;
+  operation: "SET_SETTING";
+  status: "pending" | "confirmed" | "rejected";
+  payload: string;
+  created_at: string;
+};
+
+/** Its payload (server/src/setSetting.ts): the item and Setting, the value when proposed, and the one proposed. */
+type SettingPayload = {
+  item: string;
+  itemName: string;
+  link: string;
+  setting: string;
+  label: string;
+  from: string | null;
+  to: string;
+  /** The only values it may be confirmed with, when the safer direction is all the assistant may propose (ADR-0030). */
+  choices?: string[];
+};
+
+/**
+ * A SET_SETTING Pending Action (#222): an AI-proposed change to one of the User's own Settings,
+ * showing the item, the old value and the new one, confirmed as it stands or as changed here, or
+ * rejected. Nothing changes until it is confirmed, and the server checks it again then (ADR-0030).
+ */
+export function SettingProposalCard({ pa }: { pa: SettingPendingAction }) {
+  const qc = useQueryClient();
+  const p = JSON.parse(pa.payload) as SettingPayload;
+  const [value, setValue] = useState(p.to);
+  function invalidateAll() {
+    qc.invalidateQueries({ queryKey: ["pending-actions", "settings"] });
+    // The Settings board's own reads, its Plugins' among them, so it shows the change.
+    qc.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY });
+  }
+  const confirm = useMutation({
+    mutationFn: () => apiPost(`/api/pending-actions/${pa.id}/confirm`, { value }),
+    onSuccess: invalidateAll,
+  });
+  const reject = useMutation({
+    mutationFn: () => apiPost(`/api/pending-actions/${pa.id}/reject`, {}),
+    onSuccess: invalidateAll,
+  });
+  const busy = confirm.isPending || reject.isPending;
+  const choices = p.choices ?? [];
+  return (
+    <div className="border-b border-[var(--border)] p-2 space-y-1" data-testid="setting-proposal">
+      <div className="flex items-center gap-2 text-[11px]">
+        <span className="amber font-bold">SET SETTING</span>
+        <a className="underline" href={p.link}>
+          {p.itemName}
+        </a>
+        <span className="dim">proposed {new Date(pa.created_at).toLocaleString()}</span>
+      </div>
+      <div className="flex gap-1 items-center text-[12px]">
+        <span className="dim">{p.label}</span>
+        <span>{p.from === null || p.from === "" ? "(not set)" : p.from}</span>
+        <span className="dim">→</span>
+        {choices.length > 1 ? (
+          <select aria-label={`New ${p.label}`} value={value} onChange={(e) => setValue(e.target.value)}>
+            {choices.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        ) : choices.length === 1 ? (
+          <span className="font-bold">{value}</span>
+        ) : (
+          <input className="w-40" aria-label={`New ${p.label}`} value={value} onChange={(e) => setValue(e.target.value)} />
+        )}
+      </div>
+      <div className="flex gap-2 items-center">
+        <button className="term-btn" disabled={busy} onClick={() => confirm.mutate()}>
           CONFIRM
         </button>
         <button className="term-btn hover:text-[var(--down)]" disabled={busy} onClick={() => reject.mutate()}>
@@ -404,13 +492,23 @@ export default function PendingActionsWidget() {
   });
   const recorded = applied.filter((pa) => Date.now() - sqliteTime(pa.created_at) < RECORDED_LISTED_MS);
 
-  if (!pid) return <div className="dim p-2">No portfolio yet.</div>;
+  // The User's own Settings' (#222), which are no Portfolio's.
+  const { data: settingActions = [] } = useQuery({
+    queryKey: ["pending-actions", "settings"],
+    queryFn: () => apiGet<SettingPendingAction[]>("/api/pending-actions"),
+  });
+  const settingCards = settingActions.map((pa) => <SettingProposalCard key={`setting-${pa.id}`} pa={pa} />);
+
+  if (!pid) return <div>{settingCards.length > 0 ? settingCards : <div className="dim p-2">No portfolio yet.</div>}</div>;
   if (isLoading) return <div className="dim p-2">Loading…</div>;
 
   return (
     <div>
+      {settingCards}
       {pendingActions.length === 0 ? (
-        <div className="dim p-2">No Pending Actions. AI-proposed transactions will show up here for review.</div>
+        settingCards.length > 0 ? null : (
+        <div className="dim p-2">No Pending Actions. AI-proposed transactions and setting changes will show up here for review.</div>
+        )
       ) : (
         pendingActions.map((pa) =>
           pa.operation === "SET_CASH" ? <CashProposalCard key={pa.id} pa={pa} pid={pid} /> : <PendingActionCard key={pa.id} pa={pa} pid={pid} />

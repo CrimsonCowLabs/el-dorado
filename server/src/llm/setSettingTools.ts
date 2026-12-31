@@ -1,0 +1,49 @@
+// The AI assistant's propose_setting_change (#222, PRD #218): a SET_SETTING Pending Action for one
+// of the User's own Settings, which they confirm, perhaps edited, or reject in Pending Actions, as
+// with every other AI write (ADR-0002). Nothing changes until then. What it may not propose, ADR-0030
+// refuses on the server (server/src/setSetting.ts), with App Help's steps for the User instead.
+import { db } from "../db.js";
+import type { CurrentUser } from "../auth.js";
+import { proposeSetSetting } from "../setSetting.js";
+import { installedPlugins } from "../settingsCatalogue.js";
+import type { AiToolContext } from "./toolRegistry.js";
+import type { ToolDef } from "./types.js";
+
+export const PROPOSE_SETTING_CHANGE_TOOL: ToolDef = {
+  name: "propose_setting_change",
+  description:
+    "Propose changing one of the User's own settings, such as turning the Trading Switch off (TRADING_ENABLED " +
+    '"false"), switching a Broker\'s Order Environment back to "sandbox", or revoking a Trade Grant ("not given"). ' +
+    "This does NOT change it: it creates a SET_SETTING Pending Action, showing the old value and the new one, " +
+    "which the User confirms (or edits, or rejects) in the Pending Actions widget. Read the setting with " +
+    "get_settings first, and give values as get_settings shows them. You may make trading safer, never more " +
+    "powerful (ADR-0030): turning the Trading Switch on, switching an Order Environment to production, giving a " +
+    "Trade Grant, and anything about passkeys, passwords, sessions, API Tokens, Users or Admin roles are refused, " +
+    "and so is any secret (an API key, a credential, where one is sent): when the result is refused, give the User " +
+    "the steps it returns, numbered and as they come, so they make the change themselves. A Server item is an " +
+    "Admin's to change; a value set by env can't be changed in the app.",
+  parameters: {
+    type: "object",
+    properties: {
+      item: { type: "string", description: 'The settings item: its id ("trading-switch", "brokers/tastytrade"), link or name.' },
+      setting: {
+        type: "string",
+        description: 'The Setting of the item, as get_settings names it ("TRADING_ENABLED", "order_environment", "tradeGrant"). Optional when the item holds one.',
+      },
+      value: { type: "string", description: "The new value, as get_settings shows values." },
+    },
+    required: ["item", "value"],
+  },
+};
+
+/** Executes the propose_setting_change Tool Call for the User whose chat turn made it, with their
+ * role as the users table has it. */
+export async function runProposeSettingChangeTool(args: Record<string, unknown>, context: AiToolContext) {
+  const row = db.prepare("SELECT role FROM users WHERE id = ?").get(context.userId) as { role: CurrentUser["role"] } | undefined;
+  if (!row) return { ok: false as const, error: "no such User" };
+  if (typeof args.item !== "string" || args.item.trim() === "") return { ok: false as const, error: "item (a settings item's id, link or name) is required" };
+  const value = typeof args.value === "boolean" || typeof args.value === "number" ? String(args.value) : args.value;
+  if (typeof value !== "string") return { ok: false as const, error: "value (a string) is required" };
+  const setting = typeof args.setting === "string" ? args.setting : undefined;
+  return proposeSetSetting({ id: context.userId, role: row.role }, installedPlugins(), { item: args.item, setting, value });
+}

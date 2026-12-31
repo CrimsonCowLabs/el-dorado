@@ -153,14 +153,16 @@ const PORTFOLIO_COLUMNS = [
 ];
 
 // A Pending Action's operations: a Transaction's ADD, EDIT or DELETE (ADR-0002), SET_CASH, a
-// proposed Cash Balance (ADR-0019, #55), or CLOSE_SPREAD, a proposed Spread Close (ADR-0022).
+// proposed Cash Balance (ADR-0019, #55), CLOSE_SPREAD, a proposed Spread Close (ADR-0022), or
+// SET_SETTING, a proposed change to one of the User's Settings (ADR-0030, #222), which is no
+// Portfolio's: it alone has no portfolio_id, and every other one has one.
 // Shared by the CREATE TABLE below and the rebuild that widens the CHECK further down, so the
 // two can't drift apart.
 const pendingActionsTableSql = (name: string, { ifNotExists = false } = {}) => `
 CREATE TABLE ${ifNotExists ? "IF NOT EXISTS " : ""}${name} (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  portfolio_id INTEGER NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
-  operation TEXT NOT NULL CHECK (operation IN ('ADD','EDIT','DELETE','SET_CASH','CLOSE_SPREAD')),
+  portfolio_id INTEGER REFERENCES portfolios(id) ON DELETE CASCADE,
+  operation TEXT NOT NULL CHECK (operation IN ('ADD','EDIT','DELETE','SET_CASH','CLOSE_SPREAD','SET_SETTING')),
   -- 'applied': a Recorded Fill (ADR-0023), written without review and still undoable; 'undone' once it is.
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','confirmed','rejected','applied','undone')),
   -- ON DELETE SET NULL (not the default NO ACTION): confirming a DELETE Pending
@@ -168,10 +170,11 @@ CREATE TABLE ${ifNotExists ? "IF NOT EXISTS " : ""}${name} (
   -- row must survive that (Pending Actions never auto-expire or get deleted) —
   -- the payload JSON snapshot below is what keeps it self-contained afterwards.
   transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL, -- target tx for EDIT/DELETE; NULL for ADD, SET_CASH and CLOSE_SPREAD
-  payload TEXT NOT NULL, -- JSON snapshot of the proposed (or, for DELETE, current) transaction fields, SET_CASH's { cash }, or CLOSE_SPREAD's Spread Close
+  payload TEXT NOT NULL, -- JSON snapshot of the proposed (or, for DELETE, current) transaction fields, SET_CASH's { cash }, CLOSE_SPREAD's Spread Close, or SET_SETTING's item, Setting, old and new value
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   resolved_at TEXT,
-  ${USER_ID_COLUMN_DDL}
+  ${USER_ID_COLUMN_DDL},
+  CHECK ((operation = 'SET_SETTING') = (portfolio_id IS NULL))
 )`;
 
 // A Portfolio's name is unique among its User's Portfolios (ADR-0021, #61), so two Users can each
@@ -461,14 +464,14 @@ for (const col of PORTFOLIO_COLUMNS) {
   if (!portfolioColumns.has(col.name)) db.exec(`ALTER TABLE portfolios ADD COLUMN ${col.ddl}`);
 }
 
-// Migration for a pending_actions table whose operation CHECK predates SET_CASH (#55) or
-// CLOSE_SPREAD (ADR-0022), or whose status CHECK predates a Recorded Fill's 'applied'/'undone' (ADR-0023), rebuilt the way the transactions table is above, since
+// Migration for a pending_actions table whose operation CHECK predates SET_CASH (#55),
+// CLOSE_SPREAD (ADR-0022) or SET_SETTING (#222, whose portfolio_id is NULL), or whose status CHECK predates a Recorded Fill's 'applied'/'undone' (ADR-0023), rebuilt the way the transactions table is above, since
 // transactions.pending_action_id and spread_closes.pending_action_id point at it. A no-op on a
 // fresh DB, whose CREATE TABLE already has both.
 const pendingActionsSql = (
   db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'pending_actions'").get() as { sql: string }
 ).sql;
-if (!pendingActionsSql.includes("'CLOSE_SPREAD'") || !pendingActionsSql.includes("'undone'")) {
+if (!pendingActionsSql.includes("'SET_SETTING'") || !pendingActionsSql.includes("'undone'")) {
   const columns = "id, portfolio_id, operation, status, transaction_id, payload, created_at, resolved_at, user_id";
   db.pragma("foreign_keys = OFF");
   try {

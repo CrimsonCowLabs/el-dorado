@@ -1,5 +1,5 @@
 // Types for the App Help catalogue (#221). The runtime is help.js.
-import type { CataloguePlugin, SettingsItemId } from "./index.js";
+import type { CatalogueSetting, CataloguePlugin, SettingsCatalogueItem, SettingsItemId } from "./index.js";
 
 /** Labels the app shows, which App Help's steps name; each web component that shows one renders it from here. */
 export declare const APP_LABELS: Readonly<{
@@ -88,9 +88,27 @@ export declare const HELP_TOPIC_IDS: readonly string[];
 export declare const APP_PATHS: Readonly<{ WORKSPACE: "/"; ACCOUNTS: "/accounts" }>;
 export declare function helpTopic(id: string): HelpTopic | undefined;
 
-/** Each change ADR-0030 refuses, with the topic whose steps the User follows instead. The server's
- * own check of a SET_SETTING against the refused list is #222's. */
+/** Each change ADR-0030 refuses, with the topic whose steps the User follows instead. The server
+ * checks a SET_SETTING against them with refusedChange (#222). */
 export declare const REFUSED_CHANGES: ReadonlyArray<{ readonly change: string; readonly topic: string }>;
+
+/** A change ADR-0030 refuses the AI assistant: in its words, and the topics with the User's own steps. */
+export interface RefusedChange {
+  change: string;
+  topics: string[];
+}
+
+/**
+ * Whether ADR-0030 refuses the AI assistant a change: to `setting`, one of `item`'s, making it
+ * `to`, or to the item itself when no Setting is named. An item about signing in is refused
+ * whatever the change; a Setting with a refused direction is refused anything but its `onlyTo`
+ * values. Null when the change isn't refused.
+ */
+export declare function refusedChange(
+  item: SettingsCatalogueItem,
+  setting: CatalogueSetting | undefined,
+  to: string | undefined
+): RefusedChange | null;
 
 export interface AppHelpRequest {
   /** A topic's id. */

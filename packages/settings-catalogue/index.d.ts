@@ -20,10 +20,26 @@ export type SettingsItemId = string;
  * - `trade-grant`: the User's Trade Grant to a Plugin that trades.
  */
 export type CatalogueSetting =
-  | { kind: "core"; name: string; secret: boolean }
-  | { kind: "plugin"; pluginId: string; key: string; label: string; secret: boolean; perUser: boolean }
+  | { kind: "core"; name: string; secret: boolean; sendsSecret?: true; refused?: SettingRefusal }
+  | { kind: "plugin"; pluginId: string; key: string; label: string; secret: boolean; perUser: boolean; refused?: SettingRefusal }
   | { kind: "plugin-enabled"; pluginId: string; secret: false }
-  | { kind: "trade-grant"; pluginId: string; secret: false };
+  | { kind: "trade-grant"; pluginId: string; secret: false; refused: SettingRefusal };
+
+/**
+ * The direction of a change to a Setting the AI assistant may not propose (ADR-0030): it may set
+ * it only to one of `onlyTo` (the safer direction: the Trading Switch off, an Order Environment
+ * back to the sandbox, a Trade Grant revoked), and for anything else gives the steps of App Help's
+ * `topic`. A value is as the assistant reads it: a core Setting's stored value, a Plugin Setting's,
+ * or for a Trade Grant TRADE_GRANT_GIVEN or TRADE_GRANT_NOT_GIVEN.
+ *
+ * `sendsSecret` marks a Setting that says where a secret is sent (a provider's base URL, the ntfy
+ * topic its token goes to), which the assistant treats as the secret itself: changing it would
+ * send the secret somewhere else.
+ */
+export interface SettingRefusal {
+  topic: string;
+  onlyTo: readonly string[];
+}
 
 export interface SettingsCatalogueItem {
   id: SettingsItemId;
@@ -35,6 +51,9 @@ export interface SettingsCatalogueItem {
   /** The Settings it holds, in the order its panel shows them; none for an item that holds no
    * Setting (passkeys, sessions, Users, …). */
   settings: readonly CatalogueSetting[];
+  /** An item about signing in (passkeys, password, sessions, API Tokens, Users and Admin roles),
+   * which the AI assistant may change nothing of (ADR-0030): App Help's topics with the steps. */
+  refusedTopics?: readonly string[];
 }
 
 /** An item with a fixed slug. */
@@ -58,6 +77,12 @@ export declare const SETTINGS_PATH: "/settings";
 export declare const SETTINGS_GROUPS: ReadonlyArray<{ readonly id: SettingsGroupId; readonly label: string }>;
 export declare const BROKER_PREFIX: "brokers/";
 export declare const PLUGIN_PREFIX: "plugins/";
+/** The key of a Broker's Order Environment Plugin Setting, and the value the assistant may set it to. */
+export declare const ORDER_ENVIRONMENT: "order_environment";
+export declare const ORDER_ENVIRONMENT_SANDBOX: "sandbox";
+/** A Trade Grant's two values, as the AI assistant reads and proposes it. */
+export declare const TRADE_GRANT_GIVEN: "given";
+export declare const TRADE_GRANT_NOT_GIVEN: "not given";
 
 /** The items with a fixed slug, Personal then Server, each in board order. */
 export declare const FIXED_SETTINGS_ITEMS: readonly FixedSettingsItem[];

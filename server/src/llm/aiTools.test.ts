@@ -19,11 +19,12 @@ import { PROPOSE_STATEMENT_IMPORT_TOOL, runProposeStatementImportTool } from "./
 import { RECORD_BROKER_FILLS_TOOL, runRecordBrokerFillsTool } from "./brokerFillTools.js";
 import { GET_SETTINGS_TOOL, runGetSettingsTool } from "./settingsTools.js";
 import { GET_APP_HELP_TOOL, runGetAppHelpTool } from "./helpTools.js";
+import { PROPOSE_SETTING_CHANGE_TOOL, runProposeSettingChangeTool } from "./setSettingTools.js";
 
 describe("aiToolRegistry (built-ins)", () => {
   // Pins the exact list and order the chat route sent before the registry existed (eodgooch/OpenTerminal#144):
   // each chat request's `tools` must stay exactly what it was, with propose_order (eodgooch/OpenTerminal#202) propose_cash_balance (#55),
-  // get_valuation_history (#58) and propose_statement_import (#59) after them, get_settings (#220), and get_app_help (#221) last.
+  // get_valuation_history (#58) and propose_statement_import (#59) after them, get_settings (#220), get_app_help (#221), and propose_setting_change (#222) last.
   it("offers every built-in tool definition, in the pre-registry order", () => {
     expect(aiToolRegistry.definitions()).toEqual([
       NEWS_SEARCH_TOOL,
@@ -41,6 +42,7 @@ describe("aiToolRegistry (built-ins)", () => {
       RECORD_BROKER_FILLS_TOOL,
       GET_SETTINGS_TOOL,
       GET_APP_HELP_TOOL,
+      PROPOSE_SETTING_CHANGE_TOOL,
     ]);
   });
 
@@ -60,5 +62,6 @@ describe("aiToolRegistry (built-ins)", () => {
     expect(aiToolRegistry.get(RECORD_BROKER_FILLS_TOOL.name)?.run).toBe(runRecordBrokerFillsTool);
     expect(aiToolRegistry.get(GET_SETTINGS_TOOL.name)?.run).toBe(runGetSettingsTool);
     expect(aiToolRegistry.get(GET_APP_HELP_TOOL.name)?.run).toBe(runGetAppHelpTool);
+    expect(aiToolRegistry.get(PROPOSE_SETTING_CHANGE_TOOL.name)?.run).toBe(runProposeSettingChangeTool);
   });
 });

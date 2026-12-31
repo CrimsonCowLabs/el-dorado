@@ -9,6 +9,9 @@ import { z } from "zod";
 import { spreadCloseSchema } from "../schemas/spreadClose.js";
 import { openHandEnteredSpread } from "../positions.js";
 import { insertAiSpreadClose, insertAiTransaction } from "../ledgerWrites.js";
+import { currentUser } from "../auth.js";
+import { confirmSetSetting, rejectSetSetting, settingPendingActions } from "../setSetting.js";
+import { installedPlugins } from "../settingsCatalogue.js";
 
 // Pending Actions per CONTEXT.md: an AI-proposed ledger write held for human
 // review. This router is mounted on the same "/api/portfolios" prefix as
@@ -264,4 +267,33 @@ pendingActionsRouter.post("/:id/pending-actions/:paId/reject", (req, res) => {
     },
   });
   res.status(200).json({ ok: true });
+});
+
+/**
+ * The User's Pending Actions that are no Portfolio's, mounted at /api/pending-actions: SET_SETTING,
+ * a proposed change to one of their own Settings (ADR-0030, #222).
+ *
+ *   GET  /api/pending-actions[?status=pending|confirmed|rejected|all]  -> rows, newest first
+ *   POST /api/pending-actions/:paId/confirm  { value }  -> { item, setting, from, to }
+ *   POST /api/pending-actions/:paId/reject  -> { ok: true }
+ *
+ * A confirm is checked again against ADR-0030 with the value confirmed, which the User may have
+ * edited, and saved as the Settings board saves it (server/src/setSetting.ts); one refused is
+ * answered 409 with the steps to make the change on the board, and left pending.
+ */
+export const settingPendingActionsRouter = Router();
+
+settingPendingActionsRouter.get("/", (req, res) => {
+  const status = typeof req.query.status === "string" ? req.query.status : "pending";
+  res.json(settingPendingActions(currentUser(req).id, status));
+});
+
+settingPendingActionsRouter.post("/:paId/confirm", (req, res) => {
+  const { status, body } = confirmSetSetting(currentUser(req), installedPlugins(), req.params.paId, (req.body as { value?: unknown } | undefined)?.value);
+  res.status(status).json(body);
+});
+
+settingPendingActionsRouter.post("/:paId/reject", (req, res) => {
+  const { status, body } = rejectSetSetting(currentUser(req), req.params.paId);
+  res.status(status).json(body);
 });

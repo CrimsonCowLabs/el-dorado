@@ -47,7 +47,7 @@ describe("settingsCatalogue", () => {
     expect(ids).not.toContain("brokers/example");
   });
 
-  it("gives a Broker item the Plugin's per-user Settings, secret ones marked, and its Trade Grant", () => {
+  it("gives a Broker item the Plugin's per-user Settings, secret ones marked, and its Trade Grant, which the assistant may only revoke", () => {
     const broker = settingsCatalogue({ admin: false, plugins: [tastytrade] }).find((i) => i.id === "brokers/tastytrade");
     expect(broker).toEqual({
       id: "brokers/tastytrade",
@@ -57,7 +57,7 @@ describe("settingsCatalogue", () => {
       settings: [
         { kind: "plugin", pluginId: "tastytrade", key: "username", label: "Username", secret: false, perUser: true },
         { kind: "plugin", pluginId: "tastytrade", key: "password", label: "Password", secret: true, perUser: true },
-        { kind: "trade-grant", pluginId: "tastytrade", secret: false },
+        { kind: "trade-grant", pluginId: "tastytrade", secret: false, refused: { topic: "trade-grant-give", onlyTo: ["not given"] } },
       ],
     });
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { APP_LABELS, HELP_TOPICS, REFUSED_CHANGES, appHelp, helpTopic } from "./help.js";
-import { FIXED_SETTINGS_ITEMS } from "./index.js";
+import { APP_LABELS, HELP_TOPICS, REFUSED_CHANGES, appHelp, helpTopic, refusedChange } from "./help.js";
+import { FIXED_SETTINGS_ITEMS, settingsCatalogue } from "./index.js";
 
 // The App Help catalogue (#221): steps in the app's own labels, from the settings catalogue, with a link.
 
@@ -188,5 +188,67 @@ describe("App Help", () => {
     expect(help({ item: "alert-delivery", admin: false }).topics).toBeUndefined();
     expect(appHelp({ item: "nope", admin: false, plugins: [] })).toMatchObject({ ok: false, error: expect.stringMatching(/^no such settings item; the items are: llm-provider,/) });
     expect(appHelp({ topic: "nope", admin: false, plugins: [] })).toMatchObject({ ok: false, error: expect.stringMatching(/^no such topic/) });
+  });
+});
+
+// ADR-0030's refused list, checked by the server at propose and at confirm of a SET_SETTING (#222).
+describe("refusedChange", () => {
+  const items = settingsCatalogue({ admin: true, plugins: [tastytrade] });
+  const item = (/** @type {string} */ id) => {
+    const found = items.find((i) => i.id === id);
+    if (!found) throw new Error(id);
+    return found;
+  };
+  const setting = (/** @type {string} */ id, /** @type {string} */ name) => {
+    const found = item(id).settings.find((s) => (s.kind === "core" ? s.name : s.kind === "plugin" ? s.key : s.kind) === name);
+    if (!found) throw new Error(name);
+    return found;
+  };
+  const refused = (/** @type {string} */ id, /** @type {string | undefined} */ name, /** @type {string | undefined} */ to) =>
+    refusedChange(item(id), name === undefined ? undefined : setting(id, name), to);
+
+  it("refuses turning the Trading Switch on, or clearing it to its default, which is on, and allows turning it off", () => {
+    expect(refused("trading-switch", "TRADING_ENABLED", "true")).toEqual({ change: "turning the Trading Switch on", topics: ["trading-switch-on"] });
+    expect(refused("trading-switch", "TRADING_ENABLED", "")).toMatchObject({ topics: ["trading-switch-on"] });
+    expect(refused("trading-switch", "TRADING_ENABLED", "false")).toBeNull();
+  });
+
+  it("refuses switching an Order Environment to production, or to anything but the sandbox, and allows switching back to the sandbox", () => {
+    const production = { change: "switching a Broker's Order Environment to production", topics: ["order-environment-production"] };
+    expect(refused("brokers/tastytrade", "order_environment", "production")).toEqual(production);
+    expect(refused("brokers/tastytrade", "order_environment", "")).toEqual(production);
+    expect(refused("brokers/tastytrade", "order_environment", "sandbox")).toBeNull();
+  });
+
+  it("refuses giving a Trade Grant, and allows revoking one", () => {
+    expect(refused("brokers/tastytrade", "trade-grant", "given")).toEqual({ change: "giving a Trade Grant", topics: ["trade-grant-give"] });
+    expect(refused("brokers/tastytrade", "trade-grant", "not given")).toBeNull();
+  });
+
+  it("refuses anything about passkeys, passwords, sessions, API Tokens, Users or Admin roles", () => {
+    expect(refused("passkeys", undefined, undefined)).toEqual({ change: "anything about passkeys", topics: ["passkeys"] });
+    expect(refused("password", undefined, undefined)).toEqual({ change: "anything about passwords", topics: ["password"] });
+    expect(refused("sessions", undefined, "")).toEqual({ change: "anything about sessions", topics: ["sessions"] });
+    expect(refused("api-tokens", undefined, "x")).toEqual({ change: "anything about API Tokens", topics: ["api-tokens"] });
+    expect(refused("users", undefined, undefined)).toEqual({ change: "anything about Users, and anything about Admin roles", topics: ["users", "admin-role"] });
+  });
+
+  it("refuses nothing else: a Setting with no refused direction may be changed either way", () => {
+    expect(refused("alert-delivery", "TELEGRAM_CHAT_ID", "123")).toBeNull();
+    expect(refused("llm-advanced", "OLLAMA_MODEL", "")).toBeNull();
+  });
+
+  it("covers every change ADR-0030 refuses, each from the catalogue, so none is only in the prompt", () => {
+    const used = new Set(
+      items.flatMap((i) => [...(i.refusedTopics ?? []), ...i.settings.flatMap((s) => ("refused" in s && s.refused ? [s.refused.topic] : []))])
+    );
+    expect([...used].sort()).toEqual(REFUSED_CHANGES.map((r) => r.topic).sort());
+    // And each refused direction's allowed one is its safer topic's.
+    expect(setting("trading-switch", "TRADING_ENABLED")).toMatchObject({ refused: { onlyTo: ["false"] } });
+  });
+
+  it("marks the Settings that say where a secret is sent, which the assistant treats as secret", () => {
+    const sending = items.flatMap((i) => i.settings.flatMap((s) => (s.kind === "core" && s.sendsSecret ? [s.name] : [])));
+    expect(sending).toEqual(["OLLAMA_BASE_URL", "ANTHROPIC_BASE_URL", "NTFY_TOPIC_URL"]);
   });
 });
