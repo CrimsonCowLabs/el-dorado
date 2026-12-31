@@ -126,6 +126,21 @@ describe("App Help", () => {
     expect(help({ topic: "link-account", admin: false }).steps.at(-1)).toBe("Pick the Broker and the account, check its **Type**, and press **LINK**.");
   });
 
+  it("sets up an LLM Provider, or a Fallback Provider, in the LLM Provider panels' labels (#224)", () => {
+    const h = help({ topic: "llm-provider-setup", admin: false });
+    expect(h.link).toBe("/settings/llm-provider");
+    expect(h.steps).toEqual([
+      "Open [Settings › LLM Provider](/settings/llm-provider).",
+      "Pick the provider under **LLM Provider** and fill in its API key (its base URL for self-hosted Ollama), or for OpenAI Codex press **Sign in with ChatGPT**.",
+      "Set **Model**, or leave it blank for the provider's default model.",
+      "Press **Test connection**, then **Save**.",
+    ]);
+    const f = help({ topic: "llm-fallback-setup", admin: false });
+    expect(f.link).toBe("/settings/llm-advanced");
+    expect(f.steps.at(-1)).toBe("Open [Settings › LLM Provider advanced](/settings/llm-advanced), set **Fallback Provider** and press **Save**.");
+    expect(help({ item: "llm-provider", admin: false }).topics).toEqual(["llm-provider-setup"]);
+  });
+
   it("names a Broker's Order Environment and its options as the Plugin declared them", () => {
     // tastytrade is the only installed Broker with one, so it needn't be named.
     const h = help({ topic: "order-environment-production", admin: false });

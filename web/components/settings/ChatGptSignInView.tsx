@@ -1,5 +1,6 @@
 "use client";
 
+import { APP_LABELS } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
 import { useEffect, useRef } from "react";
 import type { CopyResult } from "../../lib/copyText";
 import { describeSignIn, formatCountdown, type ProviderSignInResponse } from "../../lib/providerSignIn";
@@ -131,7 +132,7 @@ export default function ChatGptSignInView(props: ChatGptSignInViewProps) {
         )}
         <div className="flex items-center gap-2">
           <button type="button" className="term-btn" onClick={props.onSignIn} disabled={busy}>
-            {code && code.state !== "idle" ? "Start again" : signedIn ? "Sign in again" : "Sign in with ChatGPT"}
+            {code && code.state !== "idle" ? "Start again" : signedIn ? "Sign in again" : APP_LABELS.SIGN_IN_WITH_CHATGPT}
           </button>
           {signedIn && (
             <button type="button" className="term-btn" onClick={props.onSignOut} disabled={busy}>

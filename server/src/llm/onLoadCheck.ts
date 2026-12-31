@@ -15,7 +15,7 @@
 //   neither of which ever holds a key or the response body. The inputs are kept as a hash.
 // - Kept in memory, by User: each User is only ever told their own.
 import { createHash } from "node:crypto";
-import { getSetting } from "../config.js";
+import { getSetting, type SettingName } from "../config.js";
 import {
   CONNECTION_CHECKS,
   testLlmConnection,
@@ -68,18 +68,24 @@ export function resetLlmOnLoadChecks(): void {
  * The values a chat would use for `provider` as `userId` has it saved: the same Settings Test
  * connection falls back to. The model mirrors each provider's chat: LLM_MODEL (OLLAMA_MODEL
  * first for Ollama), except openai-codex as the Fallback Provider, which skips LLM_MODEL since it
- * names the Active Provider's model (openaiCodex.ts).
+ * names the Active Provider's model (openaiCodex.ts). `get` reads a Setting: the saved one, or for
+ * a SET_SETTING checked before it is saved (#224), the saved ones with the change in place.
  */
-function savedValues(userId: number, provider: string, role: Role): ConnectionTestValues {
+export function savedLlmCheckValues(
+  userId: number,
+  provider: string,
+  role: Role,
+  get: (name: SettingName) => string | undefined = (name) => getSetting(name, userId)
+): ConnectionTestValues {
   const { apiKey, baseUrl, modelOverride } = CONNECTION_CHECKS[provider].settings;
-  const skipsModel = role === "fallback" && provider === "openai-codex" && getSetting("LLM_PROVIDER", userId) !== provider;
+  const skipsModel = role === "fallback" && provider === "openai-codex" && get("LLM_PROVIDER") !== provider;
   return {
     userId,
     provider,
-    model: skipsModel ? undefined : getSetting("LLM_MODEL", userId),
-    apiKey: apiKey && getSetting(apiKey, userId),
-    baseUrl: baseUrl && getSetting(baseUrl, userId),
-    modelOverride: modelOverride && getSetting(modelOverride, userId),
+    model: skipsModel ? undefined : get("LLM_MODEL"),
+    apiKey: apiKey && get(apiKey),
+    baseUrl: baseUrl && get(baseUrl),
+    modelOverride: modelOverride && get(modelOverride),
   };
 }
 
@@ -93,7 +99,7 @@ function inputsOf(values: ConnectionTestValues): string {
 async function checkOne(userId: number, role: Role, provider: string | undefined, now: number): Promise<LlmOnLoadCheck> {
   if (!provider || !CONNECTION_CHECKS[provider]) return { state: "none" };
   if (NOT_CHECKED_ON_LOAD.includes(provider)) return { state: "not-checked" };
-  const values = savedValues(userId, provider, role);
+  const values = savedLlmCheckValues(userId, provider, role);
   const inputs = inputsOf(values);
   const key = keyOf(userId, role);
   const kept = answers.get(key);
@@ -128,7 +134,7 @@ export function lastLlmOnLoadCheck(userId: number, role: Role): LlmOnLoadCheck {
   if (!provider || !CONNECTION_CHECKS[provider]) return { state: "none" };
   if (NOT_CHECKED_ON_LOAD.includes(provider)) return { state: "not-checked" };
   const kept = answers.get(keyOf(userId, role));
-  if (!kept || kept.inputs !== inputsOf(savedValues(userId, provider, role))) return { state: "not-checked" };
+  if (!kept || kept.inputs !== inputsOf(savedLlmCheckValues(userId, provider, role))) return { state: "not-checked" };
   return kept.check;
 }
 

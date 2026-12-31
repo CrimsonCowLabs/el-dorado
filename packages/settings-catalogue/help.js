@@ -46,6 +46,12 @@ export const APP_LABELS = Object.freeze({
   // The Settings board's panels.
   SAVE: "Save",
   CHECK: "Check",
+  // The LLM Provider's panels (settingsForm.ts, DraftPanel.tsx, TestConnection.tsx, ChatGptSignInView.tsx).
+  LLM_PROVIDER: "LLM Provider",
+  LLM_MODEL: "Model",
+  FALLBACK_PROVIDER: "Fallback Provider",
+  TEST_CONNECTION: "Test connection",
+  SIGN_IN_WITH_CHATGPT: "Sign in with ChatGPT",
   PLUGIN_ON: "On",
   TRADE_GRANT: "Trade Grant",
   TRADING_SWITCH_ON: "On: orders can be placed",
@@ -147,6 +153,32 @@ export const HELP_TOPICS = Object.freeze(
         L("BROKER_UNAVAILABLE"),
         " means the Linked Portfolio is frozen at its last sync, because its Broker's Plugin is switched off or the Broker can't be reached. Nothing is lost: syncing resumes once it's back, and until then no orders can be placed there.",
       ],
+    },
+    {
+      // The assistant switches its own LLM Provider only to one that already works (#224); these are
+      // the steps when it doesn't yet.
+      id: "llm-provider-setup",
+      title: "Set up an LLM Provider and switch to it",
+      link: I("llm-provider"),
+      steps: [
+        open(I("llm-provider")),
+        { parts: ["Pick the provider under ", L("LLM_PROVIDER"), " and fill in its API key (its base URL for self-hosted Ollama), or for OpenAI Codex press ", L("SIGN_IN_WITH_CHATGPT"), "."] },
+        { parts: ["Set ", L("LLM_MODEL"), ", or leave it blank for the provider's default model."] },
+        { parts: ["Press ", L("TEST_CONNECTION"), ", then ", L("SAVE"), "."] },
+      ],
+      note: ["The assistant can switch to a provider only once its key works, so a switch never leaves you without one. It answers with the new one from your next message."],
+    },
+    {
+      id: "llm-fallback-setup",
+      title: "Set up a Fallback Provider",
+      link: I("llm-advanced"),
+      steps: [
+        open(I("llm-provider")),
+        { parts: ["Pick the provider to fall back to under ", L("LLM_PROVIDER"), ", fill in its API key, press ", L("TEST_CONNECTION"), ", then ", L("SAVE"), "."] },
+        { parts: ["Pick your own provider again under ", L("LLM_PROVIDER"), " and press ", L("SAVE"), "."] },
+        { parts: ["Open ", I("llm-advanced"), ", set ", L("FALLBACK_PROVIDER"), " and press ", L("SAVE"), "."] },
+      ],
+      note: ["The Fallback Provider answers when your own provider is rate-limited, with the key entered on the LLM Provider item."],
     },
     {
       id: "trading-switch-on",

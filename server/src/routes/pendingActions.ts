@@ -288,9 +288,13 @@ settingPendingActionsRouter.get("/", (req, res) => {
   res.json(settingPendingActions(currentUser(req).id, status));
 });
 
-settingPendingActionsRouter.post("/:paId/confirm", (req, res) => {
-  const { status, body } = confirmSetSetting(currentUser(req), installedPlugins(), req.params.paId, (req.body as { value?: unknown } | undefined)?.value);
-  res.status(status).json(body);
+settingPendingActionsRouter.post("/:paId/confirm", async (req, res, next) => {
+  try {
+    const { status, body } = await confirmSetSetting(currentUser(req), installedPlugins(), req.params.paId, (req.body as { value?: unknown } | undefined)?.value);
+    res.status(status).json(body);
+  } catch (err) {
+    next(err);
+  }
 });
 
 settingPendingActionsRouter.post("/:paId/reject", (req, res) => {

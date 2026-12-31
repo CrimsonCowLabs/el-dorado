@@ -93,17 +93,17 @@ export type SettingFieldMeta = {
 
 /** How each field is shown (label, placeholder, hint, choices), by Setting name. */
 export const SETTING_FIELDS: Record<string, SettingFieldMeta> = {
-  LLM_PROVIDER: { label: "LLM Provider", choices: LLM_PROVIDER_CHOICES },
+  LLM_PROVIDER: { label: APP_LABELS.LLM_PROVIDER, choices: LLM_PROVIDER_CHOICES },
   ANTHROPIC_API_KEY: { label: "Anthropic API key", placeholder: "sk-ant-…" },
   OLLAMA_API_KEY: { label: "Ollama Cloud API key" },
   OLLAMA_BASE_URL: { label: "Ollama base URL", placeholder: "http://localhost:11434" },
   GROQ_API_KEY: { label: "Groq API key", placeholder: "gsk_…" },
-  LLM_MODEL: { label: "Model", hint: "Leave blank for the provider's default model." },
+  LLM_MODEL: { label: APP_LABELS.LLM_MODEL, hint: "Leave blank for the provider's default model." },
   FINNHUB_API_KEY: { label: "Finnhub API key", hint: "Optional. Adds Finnhub quotes and news." },
   // ADR-0010's second tier, never shown by the Setup Wizard: the LLM Provider's under Settings ›
   // AI's Advanced fields (#69), then the server's under Settings › Advanced.
   FALLBACK_LLM_PROVIDER: {
-    label: "Fallback Provider",
+    label: APP_LABELS.FALLBACK_PROVIDER,
     choices: FALLBACK_LLM_PROVIDER_CHOICES,
     hint: "Retries a chat request here when the Active Provider rate-limits it (HTTP 429).",
   },

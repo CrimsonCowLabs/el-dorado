@@ -1,5 +1,6 @@
 "use client";
 
+import { APP_LABELS } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import ChatGptSignIn from "./ChatGptSignIn";
@@ -181,7 +182,7 @@ export default function DraftPanel({ id }: { id: SettingsItemId }) {
             ) : (
               connectionTest.available && (
                 <button type="button" className="so-btn" onClick={connectionTest.run} disabled={connectionTest.pending}>
-                  {connectionTest.pending ? "Testing…" : "Test connection"}
+                  {connectionTest.pending ? "Testing…" : APP_LABELS.TEST_CONNECTION}
                 </button>
               )
             )

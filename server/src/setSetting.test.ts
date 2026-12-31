@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 import express from "express";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readInstalledPackageJson } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
 import {
   getMarketDataSourceOrder,
@@ -21,6 +21,7 @@ import {
 import type { LoadedPlugin } from "./plugins/loader.js";
 import { definePluginSetting, resolveDeclaredPluginSetting } from "./plugins/settings.js";
 import { createAiToolRegistry } from "./llm/toolRegistry.js";
+import type { ConnectionTestResult, ConnectionTestValues } from "./llm/connectionTest.js";
 
 // SET_SETTING (#222): the assistant proposes a change to one of the User's own Settings, nothing
 // changes until the User confirms it (perhaps edited) in Pending Actions, and each step is an Audit
@@ -35,6 +36,7 @@ let db: (typeof import("./db.js"))["db"];
 let tools: typeof import("./llm/setSettingTools.js");
 let settingsTools: typeof import("./llm/settingsTools.js");
 let catalogue: typeof import("./settingsCatalogue.js");
+let setSetting: typeof import("./setSetting.js");
 let tastytrade: LoadedPlugin;
 let baseUrl: string;
 let close: () => void;
@@ -97,6 +99,7 @@ beforeAll(async () => {
   tools = await import("./llm/setSettingTools.js");
   settingsTools = await import("./llm/settingsTools.js");
   catalogue = await import("./settingsCatalogue.js");
+  setSetting = await import("./setSetting.js");
   const { loadServerPlugins } = await import("./plugins/loader.js");
   const { createBrokerRegistry } = await import("./plugins/brokers.js");
   const { createMarketDataSourceRegistry } = await import("./plugins/marketDataSources.js");
@@ -125,11 +128,13 @@ beforeAll(async () => {
 
   const { settingPendingActionsRouter } = await import("./routes/pendingActions.js");
   const { actAs } = await import("./auth.js");
+  const { aiRouter } = await import("./routes/ai.js");
   const app = express();
   app.use(express.json());
   // The User is named by a header here, so one server serves both.
   app.use((req, res, next) => actAs(req.header("x-user") === "2" ? BEA : ANN)(req, res, next));
   app.use("/api/pending-actions", settingPendingActionsRouter);
+  app.use("/api/ai", aiRouter);
   const server = app.listen(0);
   await new Promise((r) => server.once("listening", r));
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -149,6 +154,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setSetting.setLlmConnectionCheck(null);
   setSettingsStore(null);
   catalogue.setInstalledPlugins([]);
   process.env = { ...ORIGINAL_ENV };
@@ -372,9 +378,9 @@ describe("what SET_SETTING can't target", () => {
     expect(await propose(BEA, { item: "trading-switch", value: "false" })).toMatchObject({ ok: false, error: expect.stringMatching(/env var TRADING_ENABLED/) });
   });
 
-  it("refuses the LLM Provider and its model until the new one can be checked (#224)", async () => {
-    expect(await propose(BEA, { item: "llm-provider", setting: "LLM_PROVIDER", value: "ollama-cloud" })).toMatchObject({ ok: false, error: expect.stringMatching(/can't be proposed yet/) });
-    expect(await propose(BEA, { item: "llm-advanced", setting: "OLLAMA_VISION_MODEL", value: "llava" })).toMatchObject({ ok: false, error: expect.stringMatching(/can't be proposed yet/) });
+  it("refuses a Vision Model, which the check that an LLM Provider works doesn't try (#224)", async () => {
+    expect(await propose(BEA, { item: "llm-advanced", setting: "OLLAMA_VISION_MODEL", value: "llava" })).toMatchObject({ ok: false, error: expect.stringMatching(/doesn't try its Vision Model/) });
+    expect(await propose(BEA, { item: "llm-advanced", setting: "GROQ_VISION_MODEL", value: "llama-vision" })).toMatchObject({ ok: false, help: [{ id: "llm-advanced" }] });
   });
 
   it("refuses a Broker's own Setting it has no safe direction for, and an item or Setting that doesn't exist", async () => {
@@ -504,5 +510,205 @@ describe("a change the User makes themselves", () => {
     // And a proposal made now starts from it.
     const id = await proposed(BEA, { item: "trading-switch", value: "false" });
     expect(JSON.parse((db.prepare("SELECT payload FROM pending_actions WHERE id = ?").get(id) as { payload: string }).payload)).toMatchObject({ from: "true" });
+  });
+});
+
+// #224: the assistant switches its own LLM Provider, model or Fallback Provider only to one that
+// already works with the User's saved key, checked with Test connection's probe at propose and again
+// at confirm. The probe is injected: no real LLM Provider is ever called.
+describe("a SET_SETTING of the assistant's own LLM Provider", () => {
+  const WORKING_KEY = "gsk_working_key_1234";
+  /** Each probe the check made, and what it answers: a key and model that work, or Test connection's failure. */
+  let probed: ConnectionTestValues[];
+  let works: (values: ConnectionTestValues) => ConnectionTestResult;
+  const ok = (values: ConnectionTestValues): ConnectionTestResult => ({ ok: true, model: values.model ?? "default", message: "Connected." });
+  const badKey: ConnectionTestResult = { ok: false, reason: "bad-key", message: "Groq rejected the API key. Check that it's correct and still active." };
+  const pendingCount = (userId: number) =>
+    (db.prepare("SELECT COUNT(*) AS n FROM pending_actions WHERE operation = 'SET_SETTING' AND user_id = ? AND status = 'pending'").get(userId) as { n: number }).n;
+
+  beforeEach(() => {
+    probed = [];
+    works = (values) => (values.apiKey === WORKING_KEY || values.provider === "ollama" ? ok(values) : badKey);
+    setSetting.setLlmConnectionCheck(async (values) => {
+      probed.push(values);
+      return works(values);
+    });
+  });
+
+  it("switches the LLM Provider to one whose key works, checked at propose and again at confirm", async () => {
+    setStoredSetting("GROQ_API_KEY", WORKING_KEY, BEA.id);
+    const id = await proposed(BEA, { item: "llm-provider", setting: "LLM_PROVIDER", value: "groq" });
+    expect(probed).toEqual([expect.objectContaining({ userId: BEA.id, provider: "groq", apiKey: WORKING_KEY })]);
+    expect(getSetting("LLM_PROVIDER", BEA.id)).toBe("anthropic");
+    expect(await confirm(id, "groq")).toEqual({ status: 200, body: { item: "llm-provider", setting: "LLM_PROVIDER", from: "anthropic", to: "groq" } });
+    expect(probed).toHaveLength(2);
+    expect(getSetting("LLM_PROVIDER", BEA.id)).toBe("groq");
+    // Bea's own, not the server's.
+    expect(auditOf(id).map((e) => e.detail.scope)).toEqual(["own", "own"]);
+  });
+
+  it("refuses a provider without a working key, with the steps and a link to its item", async () => {
+    setStoredSetting("GROQ_API_KEY", "gsk_expired_key_9999", BEA.id);
+    const before = pendingCount(BEA.id);
+    const result = await propose(BEA, { item: "llm-provider", setting: "LLM_PROVIDER", value: "groq" });
+    expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/the LLM Provider "groq" doesn't work.*Groq rejected the API key/) });
+    if (result.ok) throw new Error("proposed");
+    expect(result.help?.[0]).toMatchObject({ id: "llm-provider-setup", link: "/settings/llm-provider" });
+    expect(result.help?.[0].steps.join("\n")).toMatch(/\*\*Test connection\*\*/);
+    // Nor does the refusal ever hold the key.
+    expect(JSON.stringify(result)).not.toContain("gsk_expired_key_9999");
+    expect(pendingCount(BEA.id)).toBe(before);
+    // One with no key at all is refused the same way, by Test connection's own words.
+    works = () => ({ ok: false, reason: "missing-key", message: "Enter an API key for Ollama Cloud to test the connection." });
+    expect(await propose(BEA, { item: "llm-provider", setting: "LLM_PROVIDER", value: "ollama-cloud" })).toMatchObject({ ok: false, help: [{ id: "llm-provider-setup" }] });
+    // Turning the assistant off would leave the User with none.
+    expect(await propose(BEA, { item: "llm-provider", setting: "LLM_PROVIDER", value: "none" })).toMatchObject({ ok: false, error: expect.stringMatching(/no assistant/) });
+  });
+
+  it("is refused at confirm when the key stopped working since it was proposed, and stays pending", async () => {
+    setStoredSetting("GROQ_API_KEY", WORKING_KEY, BEA.id);
+    const id = await proposed(BEA, { item: "llm-provider", setting: "LLM_PROVIDER", value: "groq" });
+    works = () => badKey;
+    const refused = await confirm(id, "groq");
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toMatch(/^The assistant can't make this change: the LLM Provider "groq" doesn't work yet\. Groq rejected the API key/);
+    expect(refused.body.help[0]).toMatchObject({ id: "llm-provider-setup", link: "/settings/llm-provider" });
+    expect(getSetting("LLM_PROVIDER", BEA.id)).toBe("anthropic");
+    expect(statusOf(id)).toBe("pending");
+    expect(auditOf(id).at(-1)).toMatchObject({ event_type: "error", summary: `confirm SET_SETTING refused (pending action #${id})` });
+  });
+
+  it("isn't confirmed when it was rejected while the key was being checked", async () => {
+    setStoredSetting("GROQ_API_KEY", WORKING_KEY, BEA.id);
+    const id = await proposed(BEA, { item: "llm-provider", setting: "LLM_PROVIDER", value: "groq" });
+    let answer!: () => void;
+    setSetting.setLlmConnectionCheck((values) => new Promise((done) => (answer = () => done(ok(values)))));
+    const confirming = confirm(id, "groq");
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    expect((await call("POST", `/api/pending-actions/${id}/reject`)).status).toBe(200);
+    answer();
+    expect((await confirming).status).toBe(404);
+    expect(statusOf(id)).toBe("rejected");
+    expect(getSetting("LLM_PROVIDER", BEA.id)).toBe("anthropic");
+  });
+
+  it("says the Model is kept when a switch is refused for the old provider's model", async () => {
+    setStoredSetting("GROQ_API_KEY", WORKING_KEY, BEA.id);
+    setStoredSetting("LLM_MODEL", "claude-sonnet-4-5", BEA.id);
+    works = () => ({ ok: false, reason: "unknown-model", message: 'Groq doesn\'t have the model "claude-sonnet-4-5".' });
+    expect(await propose(BEA, { item: "llm-provider", setting: "LLM_PROVIDER", value: "groq" })).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/LLM_MODEL \("claude-sonnet-4-5"\) stays as it is/),
+      help: [{ id: "llm-provider-setup" }],
+    });
+  });
+
+  it("changes the model only when the provider in use has it", async () => {
+    setStoredSetting("LLM_PROVIDER", "groq", BEA.id);
+    setStoredSetting("GROQ_API_KEY", WORKING_KEY, BEA.id);
+    works = (values) => (values.model === "openai/gpt-oss-120b" ? ok(values) : { ok: false, reason: "unknown-model", message: 'Groq doesn\'t have the model "gpt-9".' });
+    const id = await proposed(BEA, { item: "llm-provider", setting: "LLM_MODEL", value: "openai/gpt-oss-120b" });
+    expect(probed.at(-1)).toMatchObject({ provider: "groq", model: "openai/gpt-oss-120b", apiKey: WORKING_KEY });
+    expect((await confirm(id, "openai/gpt-oss-120b")).status).toBe(200);
+    expect(getSetting("LLM_MODEL", BEA.id)).toBe("openai/gpt-oss-120b");
+    expect(await propose(BEA, { item: "llm-provider", setting: "LLM_MODEL", value: "gpt-9" })).toMatchObject({ ok: false, error: expect.stringMatching(/doesn't have the model "gpt-9"/) });
+    // Back to the provider's default model is checked too.
+    probed = [];
+    expect((await propose(BEA, { item: "llm-provider", setting: "LLM_MODEL", value: "" })).ok).toBe(false);
+    expect(probed).toEqual([expect.objectContaining({ provider: "groq", model: undefined })]);
+    // Ollama's model is checked only against a provider that uses it.
+    probed = [];
+    expect((await propose(BEA, { item: "llm-advanced", setting: "OLLAMA_MODEL", value: "qwen3" })).ok).toBe(true);
+    expect(probed).toEqual([]);
+  });
+
+  it("sets a Fallback Provider that works, and takes one away without a check", async () => {
+    setStoredSetting("OLLAMA_BASE_URL", "http://ollama.test:11434", BEA.id);
+    const id = await proposed(BEA, { item: "llm-advanced", setting: "FALLBACK_LLM_PROVIDER", value: "ollama" });
+    expect(probed).toEqual([expect.objectContaining({ provider: "ollama", baseUrl: "http://ollama.test:11434" })]);
+    expect((await confirm(id, "ollama")).status).toBe(200);
+    expect(getSetting("FALLBACK_LLM_PROVIDER", BEA.id)).toBe("ollama");
+    // Ollama's model is then checked against the fallback, which uses it.
+    probed = [];
+    expect((await propose(BEA, { item: "llm-advanced", setting: "OLLAMA_MODEL", value: "qwen3" })).ok).toBe(true);
+    expect(probed).toEqual([expect.objectContaining({ provider: "ollama", modelOverride: "qwen3" })]);
+    // A fallback whose key doesn't work gets the Fallback Provider's steps.
+    expect(await propose(BEA, { item: "llm-advanced", setting: "FALLBACK_LLM_PROVIDER", value: "groq" })).toMatchObject({ ok: false, help: [{ id: "llm-fallback-setup", link: "/settings/llm-advanced" }] });
+    probed = [];
+    const none = await proposed(BEA, { item: "llm-advanced", setting: "FALLBACK_LLM_PROVIDER", value: "" });
+    expect(probed).toEqual([]);
+    expect((await confirm(none, "")).status).toBe(200);
+    expect(getSetting("FALLBACK_LLM_PROVIDER", BEA.id)).toBeUndefined();
+  });
+
+  it("lets a User on Shared AI switch only to a working provider of their own: the server's is the first Admin's", async () => {
+    // Ann, the first Admin, lends hers; Bea has none of her own.
+    setStoredSetting("LLM_PROVIDER", "groq", ANN.id);
+    setStoredSetting("GROQ_API_KEY", WORKING_KEY, ANN.id);
+    setStoredSetting("SHARED_AI", "true");
+    const lent = await propose(BEA, { item: "llm-provider", setting: "LLM_MODEL", value: "openai/gpt-oss-120b" });
+    expect(lent).toMatchObject({ ok: false, adminOnly: true, error: expect.stringMatching(/lent through Shared AI/), help: [{ id: "llm-provider-setup" }] });
+    expect(await propose(BEA, { item: "llm-advanced", setting: "FALLBACK_LLM_PROVIDER", value: "groq" })).toMatchObject({ ok: false, adminOnly: true });
+    expect(probed).toEqual([]);
+    // Her own, once its key works.
+    expect(await propose(BEA, { item: "llm-provider", setting: "LLM_PROVIDER", value: "groq" })).toMatchObject({ ok: false, help: [{ id: "llm-provider-setup" }] });
+    setStoredSetting("GROQ_API_KEY", WORKING_KEY, BEA.id);
+    const own = await propose(BEA, { item: "llm-provider", setting: "LLM_PROVIDER", value: "groq" });
+    expect(own).toMatchObject({ ok: true, proposal: { from: "anthropic", to: "groq" } });
+    expect(getSetting("LLM_PROVIDER", ANN.id)).toBe("groq");
+
+    // Ann's own is the server's while Shared AI lends it, so it is audited as a Server item's.
+    const id = await proposed(ANN, { item: "llm-provider", setting: "LLM_MODEL", value: "openai/gpt-oss-120b" });
+    const [listed] = (await call("GET", "/api/pending-actions", ANN)).body;
+    expect(JSON.parse(listed.payload)).toMatchObject({ setting: "LLM_MODEL", server: true });
+    expect((await confirm(id, "openai/gpt-oss-120b", ANN)).status).toBe(200);
+    expect(auditOf(id).map((e) => [e.summary, e.detail.scope])).toEqual([
+      [`proposed SET_SETTING of a Server item (pending action #${id})`, "server"],
+      [`confirmed SET_SETTING of a Server item (pending action #${id})`, "server"],
+    ]);
+    expect(getSetting("LLM_MODEL", ANN.id)).toBe("openai/gpt-oss-120b");
+    expect(getSetting("LLM_MODEL", BEA.id)).toBeUndefined();
+  });
+
+  it("is refused, naming the env var, when the first Admin's env sets it, and the env is no one else's", async () => {
+    process.env.LLM_PROVIDER = "groq";
+    process.env.GROQ_API_KEY = WORKING_KEY;
+    expect(await propose(ANN, { item: "llm-provider", setting: "LLM_PROVIDER", value: "ollama" })).toMatchObject({ ok: false, error: expect.stringMatching(/env var LLM_PROVIDER/) });
+    expect(probed).toEqual([]);
+    // Bea's LLM Provider is her own, which the env doesn't set.
+    setStoredSetting("OLLAMA_BASE_URL", "http://ollama.test:11434", BEA.id);
+    expect(await propose(BEA, { item: "llm-provider", setting: "LLM_PROVIDER", value: "ollama" })).toMatchObject({ ok: true, proposal: { from: "anthropic" } });
+  });
+
+  it("answers the next message with the provider confirmed", async () => {
+    const answered: string[] = [];
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string | URL, init?: RequestInit) => {
+      const at = String(url);
+      if (at.startsWith(baseUrl)) return realFetch(url, init);
+      if (at === "https://api.groq.com/openai/v1/chat/completions") {
+        answered.push("groq");
+        return new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: "Hi from Groq." } }] }), { status: 200 });
+      }
+      if (at === "http://ollama.test:11434/api/chat") {
+        answered.push("ollama");
+        return new Response(JSON.stringify({ message: { role: "assistant", content: "Hi from Ollama." }, done: true }), { status: 200 });
+      }
+      throw new Error(`unexpected fetch ${at}`);
+    });
+    try {
+      setStoredSetting("LLM_PROVIDER", "groq", BEA.id);
+      setStoredSetting("GROQ_API_KEY", WORKING_KEY, BEA.id);
+      setStoredSetting("OLLAMA_BASE_URL", "http://ollama.test:11434", BEA.id);
+      const chat = () => call("POST", "/api/ai/chat", BEA, { messages: [{ role: "user", content: "Hello" }] });
+      expect((await chat()).status).toBe(200);
+      const id = await proposed(BEA, { item: "llm-provider", setting: "LLM_PROVIDER", value: "ollama" });
+      expect((await chat()).status).toBe(200);
+      expect((await confirm(id, "ollama")).status).toBe(200);
+      expect((await chat()).status).toBe(200);
+      expect(answered).toEqual(["groq", "groq", "ollama"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

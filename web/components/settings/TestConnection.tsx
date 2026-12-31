@@ -1,5 +1,6 @@
 "use client";
 
+import { APP_LABELS } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
 import type { ConnectionTest } from "../../lib/useConnectionTest";
 
 type Props = {
@@ -19,7 +20,7 @@ export default function TestConnection({ test }: Props) {
   return (
     <div className="flex items-start gap-2">
       <button type="button" className="term-btn" onClick={test.run} disabled={pending}>
-        {pending ? "Testing…" : "Test connection"}
+        {pending ? "Testing…" : APP_LABELS.TEST_CONNECTION}
       </button>
       <span role="status" aria-live="polite" className={result ? (result.ok ? "up" : "down") : "dim"}>
         {result

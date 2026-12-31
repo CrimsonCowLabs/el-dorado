@@ -20,6 +20,11 @@ export declare const APP_LABELS: Readonly<{
   APPLY: string;
   SAVE: string;
   CHECK: string;
+  LLM_PROVIDER: string;
+  LLM_MODEL: string;
+  FALLBACK_PROVIDER: string;
+  TEST_CONNECTION: string;
+  SIGN_IN_WITH_CHATGPT: string;
   PLUGIN_ON: string;
   TRADE_GRANT: string;
   TRADING_SWITCH_ON: string;

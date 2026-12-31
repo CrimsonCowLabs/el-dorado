@@ -25,7 +25,12 @@ export const PROPOSE_SETTING_CHANGE_TOOL: ToolDef = {
     "Admin's to change: for an Admin you may propose Shared AI (SHARED_AI \"true\" or \"false\") and the Market " +
     "data order (setting quotes, priceBars or optionChains; value every Plugin id that serves it, first choice first, comma-separated, " +
     "or \"\" for the plugins config order), which change it for every User on the server; for anyone else, tell " +
-    "them an Admin has to make the change. A value set by env can't be changed in the app: name its env var.",
+    "them an Admin has to make the change. You may switch your own LLM Provider (LLM_PROVIDER on llm-provider), its " +
+    "model (LLM_MODEL, or OLLAMA_MODEL on llm-advanced) or the Fallback Provider (FALLBACK_LLM_PROVIDER on llm-advanced, " +
+    "\"\" for none) only to one that already works with the User's saved key: the server tests it first, and again at " +
+    "confirm, and the change applies from the User's next message. When it doesn't work, the result says why and " +
+    "gives the steps to set it up: give them, and never ask for the key in chat. " +
+    "A value set by env can't be changed in the app: name its env var.",
   parameters: {
     type: "object",
     properties: {

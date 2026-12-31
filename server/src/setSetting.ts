@@ -19,7 +19,23 @@
 //   kind's Market data order) may be proposed, and is saved as the server's, every User's, as the
 //   board's Server items are; any other (Sign-up, a Plugin's own server Settings) is refused, and
 //   switching a Plugin on or off waits for #225;
-// - the LLM Provider, its models and the Fallback Provider, until #224 checks the new one works;
+// - an LLM Provider (LLM_PROVIDER, the Fallback Provider) or model (LLM_MODEL, OLLAMA_MODEL) the
+//   User's assistant wouldn't work with (#224). Each is checked with Test connection's own probe
+//   (llm/connectionTest.ts), on the User's saved key, base URL or Provider Sign-in with the change in
+//   place, as the next chat would use them: for an LLM_PROVIDER, the provider switched to; for a
+//   model, the provider that uses it, which must have the model (Anthropic, Groq, Ollama and OpenAI
+//   Codex list or look it up; Ollama Cloud's probe is a 1-token chat, which spends one token; a
+//   switch keeps LLM_MODEL, so one naming the old provider's model is refused, and the Fallback
+//   Provider isn't probed for a model change, since a broken fallback leaves the assistant working); for a
+//   Fallback Provider, the one it falls back to (none needs no check). Self-hosted Ollama has no
+//   key: it works when it answers at its base URL with the model listed. Run at propose and again
+//   at confirm, so a key that stopped working in between is caught (and a confirm reads the Pending
+//   Action, the role and the Setting again once the probe is back). A refusal gives App Help's
+//   steps to set the provider up on its item. LLM_PROVIDER "none" (the assistant off) is refused
+//   too: it would leave the User with no assistant. A Vision Model is refused, since the probe
+//   doesn't try it. While Shared AI lends the server's LLM Provider, its provider and model are the
+//   first Admin's: the User may only switch to a working one of their own. The first Admin's own,
+//   which is the server's, is audited as a Server item's while Shared AI lends it (#223);
 // - a Broker's own Plugin Setting the catalogue gives no safe direction for, since the core can't
 //   tell what it does: only its Order Environment, back to the sandbox.
 //
@@ -28,6 +44,7 @@
 // parsePluginSettingChanges and savePluginSettingChanges), so validation, env-set values and side
 // effects (an LLM check forgotten, a Trade Grant's own Audit Log Entry) match the board's.
 import {
+  fixedSettingsItem,
   settingsCatalogue,
   settingsItemNamed,
   TRADE_GRANT_GIVEN,
@@ -35,11 +52,16 @@ import {
   type CatalogueSetting,
   type SettingsCatalogueItem,
 } from "@crimsoncowlabs/el-dorado-settings-catalogue";
-import { appHelp, refusedChange, type AppHelp, type RefusedChange } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
+import { APP_LABELS, appHelp, refusedChange, type AppHelp, type RefusedChange } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
 import { writeAuditLog } from "./audit.js";
 import type { CurrentUser } from "./auth.js";
+import { getSetting, sharedAi, type SettingName } from "./config.js";
 import { db } from "./db.js";
+import { testLlmConnection, CONNECTION_CHECKS, type ConnectionTestResult, type ConnectionTestValues } from "./llm/connectionTest.js";
+import { aiSourceFor } from "./llm/index.js";
+import { savedLlmCheckValues } from "./llm/onLoadCheck.js";
 import { readSettings } from "./llm/settingsTools.js";
+import { FIRST_ADMIN_ID } from "./users.js";
 import type { LoadedPlugin } from "./plugins/loader.js";
 import type { MarketDataKind } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { marketDataSourceRegistry } from "./plugins/marketDataSources.js";
@@ -89,8 +111,28 @@ export type SetSettingRefused = {
 
 export type SetSettingCheck = { ok: true; payload: SetSettingPayload; save: () => void } | SetSettingRefused;
 
-/** The LLM Provider, its models and the Fallback Provider: proposed once #224 checks the new one works. */
-const AWAITING_LLM_CHECK = new Set(["LLM_PROVIDER", "LLM_MODEL", "FALLBACK_LLM_PROVIDER", "OLLAMA_MODEL", "OLLAMA_VISION_MODEL", "GROQ_VISION_MODEL"]);
+/** An LLM Provider the change has to leave working (#224): the User's assistant's, or its Fallback Provider. */
+type LlmProbe = { role: "provider" | "fallback"; provider: string };
+
+/** The LLM Provider and model Settings proposed only when the provider they leave in use works (#224). */
+const LLM_CHOICES: ReadonlySet<string> = new Set(["LLM_PROVIDER", "LLM_MODEL", "FALLBACK_LLM_PROVIDER", "OLLAMA_MODEL"]);
+/** Vision Models, which Test connection's probe doesn't try, so a check can't say they work. */
+const VISION_MODELS: ReadonlySet<string> = new Set(["OLLAMA_VISION_MODEL", "GROQ_VISION_MODEL"]);
+/** The LLM Providers OLLAMA_MODEL is the model of. */
+const OLLAMA_FAMILY: readonly string[] = ["ollama", "ollama-cloud"];
+/** Where the User sets up an LLM Provider, as App Help names an item. */
+const LLM_PROVIDER_ITEM = fixedSettingsItem("llm-provider");
+const llmItem = `Settings › ${LLM_PROVIDER_ITEM?.name} (${LLM_PROVIDER_ITEM?.href})`;
+/** LLM_PROVIDER's value that turns the assistant off (llm/index.ts). */
+const NO_LLM_PROVIDER = "none";
+
+type LlmConnectionCheck = (values: ConnectionTestValues) => Promise<ConnectionTestResult>;
+let llmConnectionCheck: LlmConnectionCheck = testLlmConnection;
+
+/** Replaces Test connection's probe (tests, which never call a real provider); null puts it back. */
+export function setLlmConnectionCheck(check: LlmConnectionCheck | null): void {
+  llmConnectionCheck = check ?? testLlmConnection;
+}
 
 /** A Setting's name as get_settings gives it. */
 function settingName(setting: CatalogueSetting): string {
@@ -135,9 +177,36 @@ const marketDataOrderIds = (value: string) =>
 
 /**
  * Whether `user` may have a SET_SETTING of `request`, and if so its payload and how to save it.
- * Pure of writes: the one check run at propose and again at confirm (ADR-0030).
+ * Pure of writes: the one check run at propose and again at confirm (ADR-0030). An LLM Provider or
+ * model change is then probed (#224), so it is async.
  */
-export function checkSetSetting(user: CurrentUser, plugins: readonly LoadedPlugin[], request: SetSettingRequest): SetSettingCheck {
+export async function checkSetSetting(user: CurrentUser, plugins: readonly LoadedPlugin[], request: SetSettingRequest): Promise<SetSettingCheck> {
+  const check = checkRules(user, plugins, request);
+  if (!check.ok || !check.llm) return check;
+  const { llm } = check;
+  for (const probe of llm.probes) {
+    const result = await llmConnectionCheck(savedLlmCheckValues(user.id, probe.provider, probe.role, llm.get));
+    if (!result.ok) return llm.refuse(probe, result);
+  }
+  // Checked again as things are once the probe is back, so a Setting the User changed meanwhile is
+  // saved from what it is now (an LLM change already made is "unchanged").
+  const after = checkRules(user, plugins, request);
+  if (!after.ok) return after;
+  const { llm: _probedAlready, ...now } = after;
+  return now;
+}
+
+type RulesCheck =
+  | {
+      ok: true;
+      payload: SetSettingPayload;
+      save: () => void;
+      /** For an LLM Provider or model change, the providers to probe and how to refuse it (#224). */
+      llm?: { probes: LlmProbe[]; get: (name: SettingName) => string | undefined; refuse: (probe: LlmProbe, failed: ConnectionTestResult & { ok: false }) => SetSettingRefused };
+    }
+  | SetSettingRefused;
+
+function checkRules(user: CurrentUser, plugins: readonly LoadedPlugin[], request: SetSettingRequest): RulesCheck {
   const admin = user.role === "admin";
   const catalogued = plugins.map(cataloguePlugin);
   const helpFor = (asked: { topic?: string; item?: string; broker?: string }): AppHelp[] => {
@@ -192,8 +261,23 @@ export function checkSetSetting(user: CurrentUser, plugins: readonly LoadedPlugi
   if (setting.kind === "core" && setting.sendsSecret) {
     return { ok: false, refused: true, error: `${label} says where a secret is sent, so you may not change it: the User changes it on ${item.name} themselves.`, forUser: `${label} says where a secret is sent. ${yourself}`, help: itemHelp() };
   }
-  if (setting.kind === "core" && AWAITING_LLM_CHECK.has(setting.name)) {
-    return { ok: false, error: `Switching the LLM Provider or its models can't be proposed yet: give the steps for ${item.name} instead.`, forUser: `The LLM Provider can't be changed from a proposal yet. ${yourself}`, help: itemHelp() };
+  if (setting.kind === "core" && VISION_MODELS.has(setting.name)) {
+    return { ok: false, error: `${label} can't be proposed: the check that an LLM Provider works doesn't try its Vision Model. Give the steps for ${item.name} instead.`, forUser: `${label} can't be changed from a proposal. ${yourself}`, help: itemHelp() };
+  }
+  const llm = setting.kind === "core" && LLM_CHOICES.has(setting.name);
+  const llmSetupHelp = (topic: string) => helpFor({ topic });
+  // Shared AI lends the server's LLM Provider, the first Admin's own: only a provider of the User's own may be switched to.
+  if (llm && name !== "LLM_PROVIDER" && aiSourceFor(user.id)?.source === "shared") {
+    const forUser =
+      "Your assistant answers with the server's LLM Provider, lent through Shared AI: its provider and model are the first Admin's, so only they can change them. " +
+      `To use one of your own instead, set it up on ${llmItem}.`;
+    return {
+      ok: false,
+      ...(admin ? {} : { adminOnly: true as const }),
+      error: `${forUser} Tell the User so: once a provider of their own works, you may propose switching LLM_PROVIDER to it.`,
+      forUser,
+      help: llmSetupHelp("llm-provider-setup"),
+    };
   }
   if (setting.kind === "plugin-enabled") {
     return { ok: false, error: `Switching a Plugin on or off can't be proposed yet: give the steps for ${item.name} instead.`, forUser: `A Plugin can't be switched on or off from a proposal yet. ${yourself}`, help: itemHelp() };
@@ -214,6 +298,9 @@ export function checkSetSetting(user: CurrentUser, plugins: readonly LoadedPlugi
   }
   const refusal = refusedChange(item, setting, to);
   if (refusal) return refuse(refusal);
+  if (llm && name === "LLM_PROVIDER" && to === NO_LLM_PROVIDER) {
+    return { ok: false, error: `Turning the AI assistant off (LLM_PROVIDER "${NO_LLM_PROVIDER}") would leave the User with no assistant: give the steps for ${item.name} instead.`, forUser: `The assistant can't turn itself off. ${yourself}`, help: itemHelp() };
+  }
 
   // The value now, as get_settings reads it; one set by env can't be changed in the app.
   const read = readSettings(user, plugins, item.id);
@@ -254,8 +341,42 @@ export function checkSetSetting(user: CurrentUser, plugins: readonly LoadedPlugi
 
   const payload: SetSettingPayload = { item: item.id, itemName: item.name, link: item.href, setting: name, label, from, to };
   if ("refused" in setting && setting.refused) payload.choices = [...setting.refused.onlyTo];
-  if (server) payload.server = true;
-  return { ok: true, payload, save };
+  // The first Admin's LLM Provider is the server's, every Shared AI User's while Shared AI lends it.
+  if (server || (llm && user.id === FIRST_ADMIN_ID && sharedAi())) payload.server = true;
+  if (!llm) return { ok: true, payload, save };
+
+  // The Settings as the next chat reads them, with this change in place.
+  const get = (other: SettingName): string | undefined => (other === name ? to || undefined : getSetting(other, user.id));
+  const provider = get("LLM_PROVIDER") ?? "";
+  const fallback = get("FALLBACK_LLM_PROVIDER") ?? "";
+  const probes: LlmProbe[] =
+    name === "LLM_PROVIDER" || name === "LLM_MODEL"
+      ? [{ role: "provider", provider }]
+      : name === "FALLBACK_LLM_PROVIDER"
+        ? fallback === ""
+          ? []
+          : [{ role: "fallback", provider: fallback }]
+        : [
+            ...(OLLAMA_FAMILY.includes(provider) ? [{ role: "provider" as const, provider }] : []),
+            ...(OLLAMA_FAMILY.includes(fallback) ? [{ role: "fallback" as const, provider: fallback }] : []),
+          ];
+  const setup = (probe: LlmProbe) => llmSetupHelp(probe.role === "fallback" ? "llm-fallback-setup" : "llm-provider-setup");
+  const whose = (probe: LlmProbe) => (probe.role === "fallback" ? `the Fallback Provider "${probe.provider}"` : `the LLM Provider "${probe.provider}"`);
+  const refuseLlm = (probe: LlmProbe, failed: { reason?: string; message: string }): SetSettingRefused => {
+    // An LLM_PROVIDER switch keeps LLM_MODEL, which may name the old provider's model.
+    const keptModel = name === "LLM_PROVIDER" && failed.reason === "unknown-model" && get("LLM_MODEL") ? ` LLM_MODEL (${JSON.stringify(get("LLM_MODEL"))}) stays as it is, so the User sets the provider and its Model together on ${llmItem}.` : "";
+    const why = failed.message + keptModel;
+    return {
+    ok: false,
+    error: `${label} can't be changed to ${JSON.stringify(to)}: ${whose(probe)} doesn't work with the User's saved Settings. ${why} Don't propose it: give the User these steps to set it up and test it, then propose it again.`,
+    forUser: `The assistant can't make this change: ${whose(probe)} doesn't work yet. ${why} Set it up on ${llmItem} and press ${APP_LABELS.TEST_CONNECTION}.`,
+    help: setup(probe),
+    };
+  };
+  for (const probe of probes) {
+    if (!CONNECTION_CHECKS[probe.provider]) return refuseLlm(probe, { message: "No LLM Provider of the User's own is chosen." });
+  }
+  return { ok: true, payload, save, llm: { probes, get, refuse: refuseLlm } };
 }
 
 /** A SET_SETTING Pending Action's row. */
@@ -290,12 +411,12 @@ function withRoleNow(user: CurrentUser): CurrentUser | null {
 }
 
 /** Proposes a SET_SETTING for `user`: checked, then held as a Pending Action, with nothing changed. */
-export function proposeSetSetting(
+export async function proposeSetSetting(
   user: CurrentUser,
   plugins: readonly LoadedPlugin[],
   request: SetSettingRequest
-): { ok: true; pendingActionId: number; proposal: SetSettingPayload } | SetSettingRefused {
-  const check = checkSetSetting(user, plugins, request);
+): Promise<{ ok: true; pendingActionId: number; proposal: SetSettingPayload } | SetSettingRefused> {
+  const check = await checkSetSetting(user, plugins, request);
   if (!check.ok) return check;
   const info = db
     .prepare("INSERT INTO pending_actions (portfolio_id, user_id, operation, transaction_id, payload) VALUES (NULL, ?, 'SET_SETTING', NULL, ?)")
@@ -342,7 +463,7 @@ export type SettingActionResult = { status: number; body: unknown };
  * typed into the edit box. One whose Setting already has the value (the User changed it
  * themselves) is confirmed with nothing to save.
  */
-export function confirmSetSetting(signedIn: CurrentUser, plugins: readonly LoadedPlugin[], id: string, value: unknown): SettingActionResult {
+export async function confirmSetSetting(signedIn: CurrentUser, plugins: readonly LoadedPlugin[], id: string, value: unknown): Promise<SettingActionResult> {
   const user = withRoleNow(signedIn);
   if (!user) return { status: 404, body: { error: "pending action not found" } };
   const pa = pendingSettingAction(user.id, id);
@@ -350,7 +471,13 @@ export function confirmSetSetting(signedIn: CurrentUser, plugins: readonly Loade
   if (typeof value !== "string") return { status: 400, body: { error: "value (a string) is required" } };
   const proposed = JSON.parse(pa.payload) as SetSettingPayload;
   const audit = (step: string) => audited(proposed, step, pa.id);
-  const check = checkSetSetting(user, plugins, { item: proposed.item, setting: proposed.setting, value });
+  const check = await checkSetSetting(user, plugins, { item: proposed.item, setting: proposed.setting, value });
+  // An LLM Provider's probe (#224) takes a while: one rejected or confirmed meanwhile, or a role
+  // changed meanwhile, is read again here, and from here on nothing waits, so nothing else runs.
+  if (!pendingSettingAction(user.id, id)) return { status: 404, body: { error: "pending action not found" } };
+  if (withRoleNow(signedIn)?.role !== user.role) {
+    return { status: 409, body: { error: "Your role changed while this was being checked. Try again." } };
+  }
   if (!check.ok && check.unchanged) {
     const after = { item: proposed.item, setting: proposed.setting, from: value.trim(), to: value.trim() };
     resolve(pa.id, "confirmed");
