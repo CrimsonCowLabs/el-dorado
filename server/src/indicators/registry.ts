@@ -227,6 +227,23 @@ export function createIndicatorRegistry(): IndicatorRegistry {
   };
 }
 
+/** The Plugin an Indicator's key names ("example" of "example:momentum"), or none for the core's. */
+const pluginOfKey = (key: string): string | undefined => (key.includes(":") ? key.slice(0, key.indexOf(":")) : undefined);
+
+/**
+ * Why an Indicator can't be used now, or null when it can: its Plugin is switched off (named as
+ * the Plugins page names it, where it is switched back on, #180), or isn't loaded, or there is no
+ * such Indicator. A paused Price Alert (#171) and a template's left-out Indicator (#208) say it.
+ */
+export function indicatorUnavailable(registry: IndicatorRegistry, key: string): string | null {
+  const entry = registry.find(key);
+  if (entry?.enabled()) return null;
+  const plugin = entry?.pluginId ?? pluginOfKey(key);
+  if (entry && plugin) return `the ${entry.pluginName ?? plugin} Plugin is switched off`;
+  if (plugin) return `the ${plugin} Plugin isn't loaded`;
+  return `there's no Indicator "${key}"`;
+}
+
 /** The key a Plugin's Indicator is known by. */
 export function pluginIndicatorKey(pluginId: string, id: string): string {
   return `${pluginId}:${id}`;

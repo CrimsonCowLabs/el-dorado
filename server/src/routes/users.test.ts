@@ -314,6 +314,11 @@ describe("deleting a User", () => {
     if (beasScreen === "full") throw new Error("full");
     screens.recordAttempt(beaId, beasScreen.id, "2026-12-07", "now");
     screens.create(1, input);
+    const { openIndicatorTemplateStore } = await import("../indicatorTemplates.js");
+    const templates = openIndicatorTemplateStore(db);
+    const content = { indicators: [{ id: "sma-1", indicator: "sma", params: {}, styles: {} }] };
+    templates.create(beaId, "Trend", content);
+    templates.create(1, "Trend", content);
     mkdirSync(userImagesDir(beaId), { recursive: true });
     writeFileSync(join(userImagesDir(beaId), "image"), "bytes");
     const annRowsBefore = Object.fromEntries(OWNED_TABLES.map((t) => [t, countOf(t, 1)]));
@@ -324,9 +329,10 @@ describe("deleting a User", () => {
     const res = await call("DELETE", `/api/users/${beaId}?confirm=Bea`, { session: ann });
     expect(res.status).toBe(204);
 
-    for (const table of [...OWNED_TABLES, "workspace", "watchlists", "drawings", "price_alerts", "price_alert_notices", "options_levels_snapshots", "saved_screens", "saved_screen_runs", "user_settings"]) {
+    for (const table of [...OWNED_TABLES, "workspace", "watchlists", "drawings", "price_alerts", "price_alert_notices", "options_levels_snapshots", "saved_screens", "saved_screen_runs", "indicator_templates", "user_settings"]) {
       expect(countOf(table, beaId), table).toBe(0);
     }
+    expect(countOf("indicator_templates", 1)).toBe(1);
     expect(countOf("options_levels_snapshots", 1)).toBe(1);
     expect(countOf("saved_screens", 1)).toBe(1);
     expect(Object.fromEntries(OWNED_TABLES.map((t) => [t, countOf(t, 1)]))).toEqual(annRowsBefore);

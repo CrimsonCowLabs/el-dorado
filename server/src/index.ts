@@ -31,6 +31,8 @@ import { openWorkspaceStore } from "./workspace.js";
 import { openDrawingStore } from "./drawings.js";
 import { openWatchlistStore } from "./watchlists.js";
 import { mountWatchlistRoutes } from "./routes/watchlists.js";
+import { openIndicatorTemplateStore } from "./indicatorTemplates.js";
+import { mountIndicatorTemplateRoutes } from "./routes/indicatorTemplates.js";
 import { mountPriceAlertRoutes } from "./routes/priceAlerts.js";
 import { mountScreenRoutes } from "./routes/screens.js";
 import { mountBacktestRoutes } from "./routes/backtests.js";
@@ -289,6 +291,8 @@ mountPriceAlertRoutes(app, {
 // The Screener (#202, ADR-0029): a condition list in the Price Alerts' model, run on demand over a
 // Watchlist or the S&P 500 on 1D Price Bars from stored history, and saved (#203). See routes/screens.ts.
 mountScreenRoutes(app, { watchlist: watchlistStore.get, indicators: indicatorRegistry, saved: savedScreenStore });
+// Indicator templates (#208): each User's named sets of a chart's Indicators, applied to any chart.
+mountIndicatorTemplateRoutes(app, openIndicatorTemplateStore(db), indicatorRegistry);
 // The Backtest (#204, ADR-0029): entry and exit rules in the same condition model, run over a
 // symbol's stored 1D Price Bars in a range. See routes/backtests.ts.
 mountBacktestRoutes(app, { indicators: indicatorRegistry });

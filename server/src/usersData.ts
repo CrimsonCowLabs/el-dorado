@@ -4,7 +4,7 @@
 // a fresh install (db.ts), so the Accounts page and the AI have somewhere to record a trade.
 //
 // Deleting a User deletes every row of their personal data, in every table that has a `user_id`
-// (db.ts's OWNED_TABLES, the Workspace, their Watchlists, their Drawings, their Price Alerts and notices, their Options Levels snapshots, their saved screens and their results) and their own Settings in `user_settings` (Markers, Trade
+// (db.ts's OWNED_TABLES, the Workspace, their Watchlists, their Drawings, their Price Alerts and notices, their Options Levels snapshots, their saved screens and their results, their Indicator templates) and their own Settings in `user_settings` (Markers, Trade
 // Grants, the Trading Switch, per-user Plugin Settings such as Broker credentials), in the
 // transaction that deletes the User (UserStore.remove). Their Stored Images, files on disk, go
 // once that has committed, and every Plugin is told (onUserRemoved, Plugin API 2.7.0) so it can
@@ -13,6 +13,7 @@ import { rmSync } from "node:fs";
 import type Database from "better-sqlite3";
 import { OWNED_TABLES } from "./db.js";
 import { userImagesDir } from "./imageStore.js";
+import { INDICATOR_TEMPLATES_TABLE } from "./indicatorTemplates.js";
 import { forgetLlmOnLoadChecks } from "./llm/onLoadCheck.js";
 import { OPTIONS_LEVELS_SNAPSHOTS_TABLE } from "./optionsLevels/history.js";
 import { notifyPluginsUserRemoved } from "./plugins/loader.js";
@@ -37,7 +38,7 @@ const tableExists = (db: Database.Database, name: string) =>
  */
 export function deleteUsersRows(db: Database.Database, userId: number): void {
   db.pragma("defer_foreign_keys = ON");
-  for (const table of [...OWNED_TABLES, "workspace", "watchlists", "drawings", ...PRICE_ALERT_TABLES, OPTIONS_LEVELS_SNAPSHOTS_TABLE, ...SAVED_SCREEN_TABLES, "user_settings"]) {
+  for (const table of [...OWNED_TABLES, "workspace", "watchlists", "drawings", ...PRICE_ALERT_TABLES, OPTIONS_LEVELS_SNAPSHOTS_TABLE, ...SAVED_SCREEN_TABLES, INDICATOR_TEMPLATES_TABLE, "user_settings"]) {
     if (!tableExists(db, table)) continue;
     if (table === "audit_log") deleteAuditLog(db, userId);
     else db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(userId);

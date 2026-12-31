@@ -1703,12 +1703,14 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
         )}
         <ChartIndicatorsDialog
           copies={state.indicators}
+          paneSizes={state.paneSizes}
           infos={indicatorInfos}
           listError={indicatorsError ? (indicatorsError as Error).message : null}
           onAdd={(info) => save(addIndicator(state, info))}
           onChange={(id, change) => save(updateIndicator(state, id, change))}
           onRemove={(id) => save(removeIndicator(state, id))}
           onAlert={(copyId, onPrice) => setAlertRequest({ indicator: { copyId, onPrice }, nonce: Date.now() })}
+          onApplyTemplate={(next) => save({ ...stateRef.current, ...next })}
         />
         <ChartAlertsMenu
           symbol={symbol}

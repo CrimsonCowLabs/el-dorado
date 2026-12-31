@@ -4,24 +4,31 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { fillStyle, indicatorLabel, outputStyle, paramsOf, paramsProblem, paramValueProblem, type ShownIndicator } from "../../lib/chartIndicators";
 import { INDICATOR_WIDTHS, MAX_CHART_INDICATORS, type ChartIndicator, type IndicatorChange, type IndicatorWidth } from "../../lib/chartState";
 import type { IndicatorInfo, IndicatorParameterInfo } from "../../lib/indicatorsApi";
+import type { TemplateContent } from "../../lib/indicatorTemplates";
+import ChartIndicatorTemplates from "./ChartIndicatorTemplates";
 
 /**
  * The chart's Indicators dialog (#162), under the Indicators button in the top bar: search the
  * registered Indicators (the core's, and each switched-on Plugin's) and add one, as many copies
  * as wanted; then edit each copy's parameters and colours, or remove it, or put a Price Alert on
- * it (#171), which opens the chart's alerts menu with a new alert on its line. A click elsewhere or
+ * it (#171), which opens the chart's alerts menu with a new alert on its line. Under them, the
+ * User's Indicator templates (#208): the chart's Indicators saved by name, and applied to it. A click elsewhere or
  * Escape closes it; Escape then goes no further, so it doesn't also restore a maximized chart.
  */
 export default function ChartIndicatorsDialog({
   copies,
+  paneSizes,
   infos,
   listError,
   onAdd,
   onChange,
   onRemove,
   onAlert,
+  onApplyTemplate,
 }: {
   copies: readonly ChartIndicator[];
+  /** Each pane's share of the chart's height, which a template saves with its copies. */
+  paneSizes: Readonly<Record<string, number>>;
   /** Every Indicator usable now; undefined until the server has listed them. */
   infos: readonly IndicatorInfo[] | undefined;
   /** Why the server couldn't list them, if it couldn't. */
@@ -31,6 +38,8 @@ export default function ChartIndicatorsDialog({
   onRemove: (id: string) => void;
   /** Starts a new Price Alert on a copy, drawn over the price (`onPrice`) or in its pane. */
   onAlert: (id: string, onPrice: boolean) => void;
+  /** Puts a template's Indicators (#208) on the chart, as applied to its own. */
+  onApplyTemplate: (next: TemplateContent) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -162,6 +171,7 @@ export default function ChartIndicatorsDialog({
               </ul>
             </>
           )}
+          <ChartIndicatorTemplates chart={{ indicators: [...copies], paneSizes: { ...paneSizes } }} infos={infos} onApply={onApplyTemplate} />
         </div>
       )}
     </div>

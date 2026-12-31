@@ -25,6 +25,7 @@ import {
   anchorIndex,
   calculateIndicator,
   IndicatorParamsError,
+  indicatorUnavailable,
   lookbackOf,
   resolveParams,
   type IndicatorRegistry,
@@ -107,9 +108,6 @@ export function linesOf(target: IndicatorTarget): IndicatorLineRef[] {
   return [target.of, target.against].filter((l): l is IndicatorLineRef => typeof l === "object");
 }
 
-/** The Plugin an Indicator's key names ("example" of "example:momentum"), or none for the core's. */
-const pluginOfKey = (key: string): string | undefined => (key.includes(":") ? key.slice(0, key.indexOf(":")) : undefined);
-
 /**
  * Why an alert on an Indicator is waiting rather than checked, or null when it can be checked:
  * its Plugin is switched off, or isn't loaded (or there is no such Indicator now), or it was kept
@@ -129,11 +127,7 @@ export function indicatorAlertPause(registry: IndicatorRegistry, target: Indicat
       }
       continue;
     }
-    const plugin = entry?.pluginId ?? pluginOfKey(line.indicator);
-    // Named as the Plugins page names it, where it is switched back on (#180).
-    if (entry && plugin) return `paused: the ${entry.pluginName ?? plugin} Plugin is switched off`;
-    if (plugin) return `paused: the ${plugin} Plugin isn't loaded`;
-    return `paused: there's no Indicator "${line.indicator}"`;
+    return `paused: ${indicatorUnavailable(registry, line.indicator)}`;
   }
   return null;
 }

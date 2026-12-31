@@ -198,8 +198,24 @@ const overlayServer = {
   failing: new Set<string>(),
 };
 
+// The User's Indicator templates (#208), as the server keeps them.
+const templateServer = { templates: [] as Array<Record<string, unknown>>, sent: [] as Array<{ method: string; url: string; body: unknown }> };
+
 let olderAnswer: (before: number, bars: number) => ReturnType<typeof bar>[];
 const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+  if (url.startsWith("/api/indicator-templates")) {
+    const method = init?.method ?? "GET";
+    if (method === "GET") return new Response(JSON.stringify({ templates: templateServer.templates }));
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    templateServer.sent.push({ method, url, body });
+    if (method === "DELETE") {
+      templateServer.templates = templateServer.templates.filter((t) => `/api/indicator-templates/${t.id}` !== url);
+      return new Response(null, { status: 204 });
+    }
+    const template = { id: templateServer.templates.length + 1, createdAt: "", updatedAt: "", unavailable: [], ...body };
+    if (method === "POST") templateServer.templates = [...templateServer.templates, template];
+    return new Response(JSON.stringify({ template }), { status: method === "POST" ? 201 : 200 });
+  }
   if (url.startsWith("/api/search")) return new Response("[]");
   if (url.startsWith("/api/drawings")) return new Response(JSON.stringify({ drawings: [] }));
   if (url === "/api/indicators") {
@@ -289,6 +305,8 @@ beforeEach(() => {
   indicatorServer.lookback = 200;
   calculations.length = 0;
   live.price = undefined;
+  templateServer.templates = [];
+  templateServer.sent = [];
 });
 afterEach(() => {
   cleanup();
@@ -922,6 +940,78 @@ describe("ChartWidget Indicators", () => {
     expect(within(dialog).getByText(/example:momentum \(not available\)/)).toBeTruthy();
     expect(legend()).not.toContain("MOM 10");
     expect(legend()).toContain("SMA 20");
+  });
+
+  it("saves the chart's Indicators as a template, with their settings and panes (#208)", async () => {
+    show({ window: "6M", indicators: ["SMA20", "RSI"], paneSizes: { price: 2, RSI: 0.75, gone: 3 } });
+    await loaded();
+    const dialog = await openDialog();
+    await within(dialog).findByText(/No templates yet/);
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Template name" }), { target: { value: " Trend " } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(within(dialog).getByRole("status").textContent).toBe('Saved "Trend".'));
+    expect(templateServer.sent).toEqual([
+      {
+        method: "POST",
+        url: "/api/indicator-templates",
+        body: {
+          name: "Trend",
+          indicators: [
+            { id: "SMA20", indicator: "sma", params: { length: 20 }, styles: {} },
+            { id: "RSI", indicator: "rsi", params: { length: 14 }, styles: {} },
+          ],
+          paneSizes: { price: 2, RSI: 0.75 },
+        },
+      },
+    ]);
+    // Listed; saving under its name again, whatever the case, updates it.
+    await within(dialog).findByRole("button", { name: "Replace this chart's Indicators with Trend" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Template name" }), { target: { value: "trend" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Update" }));
+    await waitFor(() => expect(templateServer.sent.at(-1)).toMatchObject({ method: "PATCH", url: "/api/indicator-templates/1" }));
+    expect(templateServer.sent.at(-1)?.body).not.toHaveProperty("name");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete the template Trend" }));
+    await within(dialog).findByText(/No templates yet/);
+  });
+
+  it("applies a template, replacing the chart's Indicators or adding to them, and says what it left out (#208)", async () => {
+    templateServer.templates = [
+      {
+        id: 7,
+        name: "Momentum",
+        createdAt: "",
+        updatedAt: "",
+        indicators: [
+          { id: "RSI", indicator: "rsi", params: { length: 7 }, styles: {} },
+          { id: "mom", indicator: "example:momentum", params: {}, styles: {} },
+          { id: "s20", indicator: "sma", params: {}, styles: { sma: { color: "#000000" } } },
+        ],
+        paneSizes: { price: 3, RSI: 0.5, mom: 0.6 },
+        unavailable: [{ id: "mom", indicator: "example:momentum", name: "Momentum (example)", reason: "the example Plugin is switched off" }],
+      },
+    ];
+    show({ window: "6M", indicators: ["SMA20", "RSI"], paneSizes: { price: 2, RSI: 0.75 } });
+    await loaded();
+    const dialog = await openDialog();
+
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Add Momentum to this chart's Indicators" }));
+    expect(saved()).toMatchObject({
+      indicators: [{ id: "SMA20" }, { id: "RSI", params: { length: 14 } }, { id: "rsi-1", indicator: "rsi", params: { length: 7 } }],
+      paneSizes: { price: 2, RSI: 0.75, "rsi-1": 0.5 },
+    });
+    expect(within(dialog).getByRole("status").textContent).toBe(
+      'Applied "Momentum". Left out: Momentum (example) (the example Plugin is switched off). Already on the chart: SMA 20.'
+    );
+    await waitFor(() => expect(fake.state.panes.map((p) => p.factor)).toEqual([2, 0.75, 0.5]));
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Replace this chart's Indicators with Momentum" }));
+    expect((saved() as { indicators: unknown[] }).indicators).toEqual([
+      { id: "RSI", indicator: "rsi", params: { length: 7 }, styles: {} },
+      { id: "s20", indicator: "sma", params: {}, styles: { sma: { color: "#000000" } } },
+    ]);
+    expect(saved()).toMatchObject({ paneSizes: { price: 3, RSI: 0.5 } });
+    expect(within(dialog).getByRole("status").textContent).toBe('Applied "Momentum". Left out: Momentum (example) (the example Plugin is switched off).');
   });
 
   it("draws the server's values in the legend, and has them calculated again as the price ticks", async () => {
