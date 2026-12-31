@@ -8,15 +8,21 @@ import PendingActionsWidget, { PendingActionCard, SettingProposalCard, type Pend
 let mutations: Array<{ mutationFn: () => unknown }> = [];
 const posted: Array<{ path: string; body: unknown }> = [];
 let answers: Record<string, unknown> = {};
+let mutationError: unknown = null;
 vi.mock("@tanstack/react-query", () => ({
   useQuery: (options: { queryKey: unknown[] }) => ({ data: answers[options.queryKey.join("/")], isLoading: false }),
   useMutation: (options: { mutationFn: () => unknown }) => {
     mutations.push(options);
-    return { mutate: () => undefined, error: null, isPending: false };
+    return { mutate: () => undefined, error: mutationError, isPending: false };
   },
   useQueryClient: () => ({ invalidateQueries: () => undefined }),
 }));
 vi.mock("../../lib/api", () => ({
+  ApiError: class ApiError extends Error {
+    constructor(message: string, readonly status: number, readonly data: Record<string, unknown> = {}) {
+      super(message);
+    }
+  },
   apiGet: async () => undefined,
   apiPost: async (path: string, body: unknown) => {
     posted.push({ path, body });
@@ -134,6 +140,20 @@ describe("SettingProposalCard", () => {
     expect(posted.at(-1)).toEqual({ path: "/api/pending-actions/12/confirm", body: { value: "false" } });
     await mutations[1].mutationFn();
     expect(posted.at(-1)).toEqual({ path: "/api/pending-actions/12/reject", body: {} });
+  });
+
+  it("says why a confirm was refused, with a link to make the change on the settings item", async () => {
+    const { ApiError } = await import("../../lib/api");
+    mutationError = new ApiError("The assistant can't make this change (turning the Trading Switch on).", 409, {
+      help: [{ id: "trading-switch-on", link: "/settings/trading-switch" }],
+    });
+    try {
+      const html = renderToStaticMarkup(<SettingProposalCard pa={settingAction(tradingOff)} />);
+      expect(html).toContain("The assistant can&#x27;t make this change (turning the Trading Switch on).");
+      expect(html).toContain('href="/settings/trading-switch">Open Trading Switch to make the change yourself</a>');
+    } finally {
+      mutationError = null;
+    }
   });
 
   it("can be edited when its Setting takes any value", () => {

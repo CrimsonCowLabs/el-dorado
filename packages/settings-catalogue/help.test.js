@@ -234,7 +234,7 @@ describe("refusedChange", () => {
   });
 
   it("refuses nothing else: a Setting with no refused direction may be changed either way", () => {
-    expect(refused("alert-delivery", "TELEGRAM_CHAT_ID", "123")).toBeNull();
+    expect(refused("llm-advanced", "OLLAMA_VISION_MODEL", "x")).toBeNull();
     expect(refused("llm-advanced", "OLLAMA_MODEL", "")).toBeNull();
   });
 
@@ -249,6 +249,6 @@ describe("refusedChange", () => {
 
   it("marks the Settings that say where a secret is sent, which the assistant treats as secret", () => {
     const sending = items.flatMap((i) => i.settings.flatMap((s) => (s.kind === "core" && s.sendsSecret ? [s.name] : [])));
-    expect(sending).toEqual(["OLLAMA_BASE_URL", "ANTHROPIC_BASE_URL", "NTFY_TOPIC_URL"]);
+    expect(sending).toEqual(["OLLAMA_BASE_URL", "ANTHROPIC_BASE_URL", "NTFY_TOPIC_URL", "TELEGRAM_CHAT_ID"]);
   });
 });

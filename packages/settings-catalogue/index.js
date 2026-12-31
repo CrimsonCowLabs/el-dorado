@@ -19,7 +19,8 @@
 // the Trading Switch off, an Order Environment back to the sandbox, a Trade Grant revoked), and an
 // item with `refusedTopics` (passkeys, password, sessions, API Tokens, Users) not at all. Each names
 // the App Help topic whose steps the User follows instead. A Setting that says where a secret is
-// sent (`sendsSecret`: a provider's base URL, the ntfy topic a token goes to) is treated as the
+// sent (`sendsSecret`: a provider's base URL, the ntfy topic a token goes to, the Telegram chat
+// the bot's alerts go to) is treated as the
 // secret is, since changing it would send the secret somewhere else. A new trading or sign-in
 // Setting must be given its refusal here when it is added (ADR-0030).
 
@@ -96,7 +97,7 @@ export const FIXED_SETTINGS_ITEMS = Object.freeze(
         sendsSecret("NTFY_TOPIC_URL"),
         core("NTFY_ACCESS_TOKEN", true),
         core("TELEGRAM_BOT_TOKEN", true),
-        core("TELEGRAM_CHAT_ID"),
+        sendsSecret("TELEGRAM_CHAT_ID"),
       ],
     },
     { id: "passkeys", name: "Passkeys", group: "personal", settings: [], refusedTopics: ["passkeys"] },

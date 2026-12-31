@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { apiGet, apiPost } from "../../lib/api";
+import { ApiError, apiGet, apiPost } from "../../lib/api";
 import { parseCash } from "../../lib/accountBalances";
 import { SETTINGS_QUERY_KEY } from "../../lib/settingsForm";
 
@@ -169,6 +169,7 @@ export function SettingProposalCard({ pa }: { pa: SettingPendingAction }) {
   });
   const busy = confirm.isPending || reject.isPending;
   const choices = p.choices ?? [];
+  const refusedLink = refusedLinkOf(confirm.error);
   return (
     <div className="border-b border-[var(--border)] p-2 space-y-1" data-testid="setting-proposal">
       <div className="flex items-center gap-2 text-[11px]">
@@ -206,8 +207,22 @@ export function SettingProposalCard({ pa }: { pa: SettingPendingAction }) {
         {confirm.error && <span className="down text-[11px]">{(confirm.error as Error).message}</span>}
         {reject.error && <span className="down text-[11px]">{(reject.error as Error).message}</span>}
       </div>
+      {refusedLink && (
+        <a className="underline text-[11px]" href={refusedLink}>
+          Open {p.itemName} to make the change yourself
+        </a>
+      )}
     </div>
   );
+}
+
+/** Where a refused confirm's steps send the User (ADR-0030), from the 409's App Help. */
+function refusedLinkOf(error: unknown): string | null {
+  if (!(error instanceof ApiError)) return null;
+  const help = error.data.help;
+  if (!Array.isArray(help)) return null;
+  const link = (help[0] as { link?: unknown } | undefined)?.link;
+  return typeof link === "string" && link.startsWith("/") ? link : null;
 }
 
 type CardProps = { pa: PendingAction; pid: number; onDone?: (said: string) => void };

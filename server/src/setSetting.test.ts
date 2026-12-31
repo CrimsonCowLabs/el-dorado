@@ -174,16 +174,21 @@ describe("a SET_SETTING Pending Action", () => {
     expect(auditOf(id).map((e) => e.summary)).toEqual([`proposed SET_SETTING (pending action #${id})`, `rejected SET_SETTING (pending action #${id})`]);
   });
 
-  it("saves a value the User edited it to, checked as the Settings board checks it", async () => {
-    const id = await proposed(BEA, { item: "alert-delivery", setting: "TELEGRAM_CHAT_ID", value: "123" });
-    const bad = await confirm(id, "not a chat");
-    expect(bad.status).toBe(409);
-    expect(bad.body.error).toMatch(/TELEGRAM_CHAT_ID must be/);
+  it("tells the User, not the assistant, why a confirm was refused, with the steps, and keeps the value out of the Audit Log", async () => {
+    const id = await proposed(BEA, { item: "trading-switch", value: "false" });
+    const edited = await confirm(id, "maybe-sk-secret");
+    expect(edited.status).toBe(409);
+    expect(edited.body.error).toBe("The assistant can't make this change (turning the Trading Switch on). Make it yourself on Settings › Trading Switch (/settings/trading-switch).");
+    expect(edited.body.help[0]).toMatchObject({ id: "trading-switch-on", link: "/settings/trading-switch" });
+    expect(JSON.stringify(auditOf(id))).not.toContain("maybe-sk-secret");
     expect(statusOf(id)).toBe("pending");
-    expect((await confirm(id, "456")).status).toBe(200);
-    expect(getSetting("TELEGRAM_CHAT_ID", BEA.id)).toBe("456");
-    // And the board's checks refuse a bad value at propose, too.
-    expect(await propose(BEA, { item: "alert-delivery", setting: "TELEGRAM_CHAT_ID", value: "not a chat" })).toMatchObject({ ok: false, error: expect.stringMatching(/TELEGRAM_CHAT_ID must be/) });
+  });
+
+  it("is confirmed with nothing to save when the User already made the change themselves", async () => {
+    const id = await proposed(BEA, { item: "trading-switch", value: "false" });
+    setStoredSetting("TRADING_ENABLED", "false", BEA.id);
+    expect(await confirm(id, "false")).toEqual({ status: 200, body: { item: "trading-switch", setting: "TRADING_ENABLED", from: "false", to: "false" } });
+    expect(statusOf(id)).toBe("confirmed");
   });
 
   it("is refused when it changes nothing", async () => {
@@ -197,13 +202,15 @@ describe("a SET_SETTING Pending Action", () => {
 describe("ADR-0030's refused list, enforced on the server", () => {
   it("refuses turning the Trading Switch on, with the steps for the User, and allows turning it off", async () => {
     setStoredSetting("TRADING_ENABLED", "false", BEA.id);
+    const pendingCount = () => db.prepare("SELECT COUNT(*) AS n FROM pending_actions WHERE operation = 'SET_SETTING' AND user_id = 2 AND status = 'pending'").get();
+    const before = pendingCount();
     const refused = await propose(BEA, { item: "trading-switch", value: "true" });
     expect(refused).toMatchObject({ ok: false, refused: true, error: expect.stringMatching(/turning the Trading Switch on/) });
     expect(refused).toMatchObject({ help: [{ id: "trading-switch-on", link: "/settings/trading-switch", steps: expect.arrayContaining(["Pick **On: orders can be placed**."]) }] });
     // Clearing it is turning it on too: its default is on.
     expect(await propose(BEA, { item: "trading-switch", value: "" })).toMatchObject({ ok: false, refused: true });
     expect(await propose(BEA, { item: "trading-switch", value: true })).toMatchObject({ ok: false, refused: true });
-    expect(db.prepare("SELECT COUNT(*) AS n FROM pending_actions WHERE operation = 'SET_SETTING' AND user_id = 2 AND status = 'pending'").get()).toEqual({ n: 0 });
+    expect(pendingCount()).toEqual(before);
 
     // Edited to on at confirm: refused, left pending, nothing changed, and the refusal audited.
     setStoredSetting("TRADING_ENABLED", "true", BEA.id);
@@ -262,6 +269,11 @@ describe("ADR-0030's refused list, enforced on the server", () => {
     ]) {
       expect(await propose(BEA, { item, value: "anything" })).toMatchObject({ ok: false, refused: true, help: [{ id: topic }] });
     }
+    // Nor can one written by hand for such an item be confirmed.
+    const forged = Number(
+      db.prepare("INSERT INTO pending_actions (user_id, portfolio_id, operation, payload) VALUES (2, NULL, 'SET_SETTING', ?)").run(JSON.stringify({ item: "password", setting: "password", to: "x" })).lastInsertRowid
+    );
+    expect((await confirm(forged, "x")).status).toBe(409);
     // Users and Admin roles, for an Admin too.
     for (const who of [ANN, BEA]) {
       const users = await propose(who, { item: "users", setting: "role", value: "admin" });
@@ -282,6 +294,7 @@ describe("what SET_SETTING can't target", () => {
     }
     for (const [item, setting] of [
       ["alert-delivery", "NTFY_TOPIC_URL"],
+      ["alert-delivery", "TELEGRAM_CHAT_ID"],
       ["llm-advanced", "ANTHROPIC_BASE_URL"],
       ["llm-provider", "OLLAMA_BASE_URL"],
     ]) {
@@ -305,6 +318,7 @@ describe("what SET_SETTING can't target", () => {
 
   it("refuses the LLM Provider and its model until the new one can be checked (#224)", async () => {
     expect(await propose(BEA, { item: "llm-provider", setting: "LLM_PROVIDER", value: "ollama-cloud" })).toMatchObject({ ok: false, error: expect.stringMatching(/can't be proposed yet/) });
+    expect(await propose(BEA, { item: "llm-advanced", setting: "OLLAMA_VISION_MODEL", value: "llava" })).toMatchObject({ ok: false, error: expect.stringMatching(/can't be proposed yet/) });
   });
 
   it("refuses a Broker's own Setting it has no safe direction for, and an item or Setting that doesn't exist", async () => {

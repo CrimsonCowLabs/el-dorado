@@ -14,7 +14,7 @@
 // - a secret, which can't be a target, and a Setting that says where a secret is sent;
 // - a Setting set by env, naming its env var, since the app can't change it;
 // - a Server item: a non-Admin is told an Admin has to make the change (Admins' proposals are #223);
-// - the LLM Provider, its model and the Fallback Provider, until #224 checks the new one works;
+// - the LLM Provider, its models and the Fallback Provider, until #224 checks the new one works;
 // - a Broker's own Plugin Setting the catalogue gives no safe direction for, since the core can't
 //   tell what it does: only its Order Environment, back to the sandbox.
 //
@@ -67,12 +67,16 @@ export type SetSettingRefused = {
   adminOnly?: true;
   /** App Help's steps for the User to make the change themselves. */
   help?: AppHelp[];
+  /** Why, in words for the User rather than the assistant, when a confirm is refused. */
+  forUser?: string;
+  /** The Setting already has the value: nothing to change. */
+  unchanged?: true;
 };
 
 export type SetSettingCheck = { ok: true; payload: SetSettingPayload; save: () => void } | SetSettingRefused;
 
-/** The LLM Provider, its model and the Fallback Provider: proposed once #224 checks the new one works. */
-const NOT_YET = new Set(["LLM_PROVIDER", "LLM_MODEL", "FALLBACK_LLM_PROVIDER"]);
+/** The LLM Provider, its models and the Fallback Provider: proposed once #224 checks the new one works. */
+const AWAITING_LLM_CHECK = new Set(["LLM_PROVIDER", "LLM_MODEL", "FALLBACK_LLM_PROVIDER", "OLLAMA_MODEL", "OLLAMA_VISION_MODEL", "GROQ_VISION_MODEL"]);
 
 /** A Setting's name as get_settings gives it. */
 function settingName(setting: CatalogueSetting): string {
@@ -123,10 +127,12 @@ export function checkSetSetting(user: CurrentUser, plugins: readonly LoadedPlugi
     return { ok: false, error: `no such settings item; the items are: ${visible.map((i) => i.id).join(", ")}` };
   }
   const itemHelp = () => helpFor({ item: item.id });
+  const yourself = `Make it yourself on Settings › ${item.name} (${item.href}).`;
   const refuse = (refusal: RefusedChange): SetSettingRefused => ({
     ok: false,
     refused: true,
     error: `You may not propose ${refusal.change} (ADR-0030): give the User these steps to make the change themselves.`,
+    forUser: `The assistant can't make this change (${refusal.change}). ${yourself}`,
     help: refusal.topics.flatMap((topic) => helpFor({ topic, broker: pluginIdOf(item) })),
   });
 
@@ -135,9 +141,10 @@ export function checkSetSetting(user: CurrentUser, plugins: readonly LoadedPlugi
   if (signIn) return refuse(signIn);
   if (item.group === "server") {
     if (!admin) {
-      return { ok: false, adminOnly: true, error: `${item.name} is the server's: only an Admin can change it, so tell the User to ask an Admin.`, help: itemHelp() };
+      const forUser = `${item.name} is the server's: only an Admin can change it.`;
+      return { ok: false, adminOnly: true, error: `${forUser} Tell the User to ask an Admin.`, forUser, help: itemHelp() };
     }
-    return { ok: false, error: `A change to a Server Setting can't be proposed yet: give the steps for ${item.name} instead.`, help: itemHelp() };
+    return { ok: false, error: `A change to a Server Setting can't be proposed yet: give the steps for ${item.name} instead.`, forUser: `A Server Setting can't be changed from a proposal yet. ${yourself}`, help: itemHelp() };
   }
 
   const names = item.settings.map(settingName);
@@ -156,16 +163,16 @@ export function checkSetSetting(user: CurrentUser, plugins: readonly LoadedPlugi
 
   // A secret is never a target, nor where one is sent (ADR-0030).
   if (setting.secret) {
-    return { ok: false, refused: true, error: `${label} is a secret: you never see or set it. The User enters it on ${item.name} themselves; never ask for it in chat.`, help: itemHelp() };
+    return { ok: false, refused: true, error: `${label} is a secret: you never see or set it. The User enters it on ${item.name} themselves; never ask for it in chat.`, forUser: `${label} is a secret. ${yourself}`, help: itemHelp() };
   }
   if (setting.kind === "core" && setting.sendsSecret) {
-    return { ok: false, refused: true, error: `${label} says where a secret is sent, so you may not change it: the User changes it on ${item.name} themselves.`, help: itemHelp() };
+    return { ok: false, refused: true, error: `${label} says where a secret is sent, so you may not change it: the User changes it on ${item.name} themselves.`, forUser: `${label} says where a secret is sent. ${yourself}`, help: itemHelp() };
   }
-  if (setting.kind === "core" && NOT_YET.has(setting.name)) {
-    return { ok: false, error: `Switching the LLM Provider or its model can't be proposed yet: give the steps for ${item.name} instead.`, help: itemHelp() };
+  if (setting.kind === "core" && AWAITING_LLM_CHECK.has(setting.name)) {
+    return { ok: false, error: `Switching the LLM Provider or its models can't be proposed yet: give the steps for ${item.name} instead.`, forUser: `The LLM Provider can't be changed from a proposal yet. ${yourself}`, help: itemHelp() };
   }
   if (setting.kind === "plugin" && !setting.refused) {
-    return { ok: false, error: `${label} is ${item.name}'s own Setting, which you can't propose a change to: give the steps for ${item.name} instead.`, help: itemHelp() };
+    return { ok: false, error: `${label} is ${item.name}'s own Setting, which you can't propose a change to: give the steps for ${item.name} instead.`, forUser: `${label} can't be changed from a proposal. ${yourself}`, help: itemHelp() };
   }
 
   const to = request.value.trim();
@@ -183,7 +190,7 @@ export function checkSetSetting(user: CurrentUser, plugins: readonly LoadedPlugi
     return { ok: false, error: `${label} is set by the env var ${current.envVar}, so it can't be changed in the app; whoever runs the server changes it there.` };
   }
   const from = "value" in current ? current.value : null;
-  if (to === (from ?? "")) return { ok: false, error: `${label} of ${item.name} is already ${JSON.stringify(to)}.` };
+  if (to === (from ?? "")) return { ok: false, unchanged: true, error: `${label} of ${item.name} is already ${JSON.stringify(to)}.` };
 
   // Checked, and later saved, as the Settings board saves it.
   const actor = { id: user.id, admin };
@@ -261,8 +268,11 @@ export type SettingActionResult = { status: number; body: unknown };
 
 /**
  * Confirms `user`'s SET_SETTING `id` with `value`, the one proposed or as they edited it: checked
- * again as it is now (ADR-0030), then saved as the Settings board saves it. A refused one is left
- * pending, so the User can still reject it, and the refusal is in the Audit Log.
+ * again as it is now (ADR-0030), then saved as the Settings board saves it, with the Pending Action
+ * resolved in the same transaction. A refused one is left pending, so the User can still reject
+ * it, and the refusal is in the Audit Log, without the value confirmed, which could be a secret
+ * typed into the edit box. One whose Setting already has the value (the User changed it
+ * themselves) is confirmed with nothing to save.
  */
 export function confirmSetSetting(user: CurrentUser, plugins: readonly LoadedPlugin[], id: string, value: unknown): SettingActionResult {
   const pa = pendingSettingAction(user.id, id);
@@ -270,17 +280,30 @@ export function confirmSetSetting(user: CurrentUser, plugins: readonly LoadedPlu
   if (typeof value !== "string") return { status: 400, body: { error: "value (a string) is required" } };
   const proposed = JSON.parse(pa.payload) as SetSettingPayload;
   const check = checkSetSetting(user, plugins, { item: proposed.item, setting: proposed.setting, value });
+  if (!check.ok && check.unchanged) {
+    const after = { item: proposed.item, setting: proposed.setting, from: value.trim(), to: value.trim() };
+    resolve(pa.id, "confirmed");
+    writeAuditLog({
+      userId: user.id,
+      eventType: "pending_action",
+      summary: `confirmed SET_SETTING, already set (pending action #${pa.id})`,
+      detail: { action: "confirmed", operation: "SET_SETTING", pendingActionId: pa.id, before: proposed, after, unchanged: true },
+    });
+    return { status: 200, body: after };
+  }
   if (!check.ok) {
     writeAuditLog({
       userId: user.id,
       eventType: "error",
       summary: `confirm SET_SETTING refused (pending action #${pa.id})`,
-      detail: { pendingActionId: pa.id, operation: "SET_SETTING", value, reason: check.error },
+      detail: { pendingActionId: pa.id, operation: "SET_SETTING", reason: check.error },
     });
-    return { status: 409, body: { error: check.error, ...(check.help ? { help: check.help } : {}) } };
+    return { status: 409, body: { error: check.forUser ?? check.error, ...(check.help ? { help: check.help } : {}) } };
   }
-  check.save();
-  resolve(pa.id, "confirmed");
+  db.transaction(() => {
+    check.save();
+    resolve(pa.id, "confirmed");
+  })();
   const after = { item: check.payload.item, setting: check.payload.setting, from: check.payload.from, to: check.payload.to };
   writeAuditLog({
     userId: user.id,
