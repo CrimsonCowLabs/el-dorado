@@ -969,7 +969,7 @@ describe("ChartWidget Indicators", () => {
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Template name" }), { target: { value: "trend" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Update" }));
     await waitFor(() => expect(templateServer.sent.at(-1)).toMatchObject({ method: "PATCH", url: "/api/indicator-templates/1" }));
-    expect(templateServer.sent.at(-1)?.body).not.toHaveProperty("name");
+    expect(templateServer.sent.at(-1)?.body).toMatchObject({ name: "trend", paneSizes: { price: 2, RSI: 0.75 } });
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete the template Trend" }));
     await within(dialog).findByText(/No templates yet/);

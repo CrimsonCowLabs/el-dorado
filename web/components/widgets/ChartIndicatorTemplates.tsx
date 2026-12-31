@@ -44,7 +44,7 @@ export default function ChartIndicatorTemplates({
   const trimmed = name.trim();
   const existing = templates?.find((t) => t.name.toLowerCase() === trimmed.toLowerCase());
   const save = useMutation({
-    mutationFn: () => (existing ? replaceIndicatorTemplate(existing.id, templateOfChart(chart)) : createIndicatorTemplate(trimmed, templateOfChart(chart))),
+    mutationFn: () => (existing ? replaceIndicatorTemplate(existing.id, trimmed, templateOfChart(chart)) : createIndicatorTemplate(trimmed, templateOfChart(chart))),
     onSuccess: (template) => {
       setName("");
       setMessage(`Saved "${template.name}".`);

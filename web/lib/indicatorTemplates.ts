@@ -46,8 +46,9 @@ export async function fetchIndicatorTemplates(): Promise<IndicatorTemplate[]> {
 }
 export const createIndicatorTemplate = (name: string, content: TemplateContent) =>
   apiPost<{ template: IndicatorTemplate }>(INDICATOR_TEMPLATES_PATH, { name, ...content }).then((r) => r.template);
-export const replaceIndicatorTemplate = (id: number, content: TemplateContent) =>
-  apiPatch<{ template: IndicatorTemplate }>(`${INDICATOR_TEMPLATES_PATH}/${id}`, content).then((r) => r.template);
+/** A template saved over: what it holds replaced, and its name as typed (another case, say). */
+export const replaceIndicatorTemplate = (id: number, name: string, content: TemplateContent) =>
+  apiPatch<{ template: IndicatorTemplate }>(`${INDICATOR_TEMPLATES_PATH}/${id}`, { name, ...content }).then((r) => r.template);
 export const deleteIndicatorTemplate = (id: number) => apiDelete(`${INDICATOR_TEMPLATES_PATH}/${id}`);
 
 /** What a template saved from the chart holds: every copy on it (one whose Plugin is switched off
