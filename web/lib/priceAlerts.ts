@@ -25,6 +25,13 @@
 // Indicator's lines), all on the alert's symbol and read on its one Bar Interval. A crossing counts
 // for the rest of the bar it happens in, a level while it holds; it fires when the last of them
 // comes to hold.
+//
+// A Watchlist alert (#201) names one of the User's Watchlists (`watchlistId`) instead of a symbol:
+// the server watches its conditions on every symbol on the list, as the list is at each check,
+// and it fires for each symbol on its own, naming it (a once alert once for each symbol, a
+// once-per-bar one at most once a bar for each). Its conditions are on the price and on
+// Indicators, never a line Drawing. It is made and managed in the Price Alerts widget, and what
+// it fired for shows there as each symbol's notice.
 
 import { etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { ApiError, apiGet, apiPost, apiPut } from "./api";
@@ -102,7 +109,10 @@ export type AlertConditionView = AlertConditionInput & {
 
 /** What the User sets on an alert, as POST and PUT /api/alerts take it. */
 export type PriceAlertInput = {
-  symbol: string;
+  /** The symbol it watches; none on a Watchlist alert (#201). */
+  symbol?: string;
+  /** On a Watchlist alert (#201): the User's Watchlist whose every symbol it watches. */
+  watchlistId?: number;
   /** What it watches: one to ALERT_CONDITIONS_MAX conditions, all of which must hold (#200). */
   conditions: AlertConditionInput[];
   firing: AlertFiring;
@@ -160,9 +170,25 @@ export type PriceAlert = Omit<PriceAlertInput, "status" | "conditions"> & {
   updatedAt: string;
   triggeredAt: string | null;
   lastFiredAt: string | null;
-  /** Whether the symbol is watched at all hours (crypto), whatever its sessions say. */
+  /** Whether the symbol is watched at all hours (crypto), whatever its sessions say; false on a
+   * Watchlist alert, whose crypto symbols are. */
   allHours: boolean;
+  /** On a Watchlist alert (#201): its list as it is now, how many symbols it holds, or null when it is gone. */
+  watchlist?: { id: number; name: string; symbols: number } | null;
 };
+
+/** What an alert is on, as its list names it: its symbol, or its Watchlist's name (#201). */
+export function alertSubject(alert: Pick<PriceAlert, "symbol" | "watchlistId" | "watchlist">): string {
+  if (alert.watchlistId === undefined) return alert.symbol ?? "";
+  return alert.watchlist ? `${alert.watchlist.name} (${alert.watchlist.symbols} symbols)` : "a Watchlist that's gone";
+}
+
+/** A new Watchlist alert (#201): RSI 14 crossing down through 30 on 1D bars, at most once a day
+ * for each symbol, in `core`. */
+export function newWatchlistAlertInput(watchlistId: number): PriceAlertInput {
+  const rsi: IndicatorTarget = { kind: "indicator", of: { indicator: "rsi", params: { length: 14 }, output: "rsi" }, against: "level" };
+  return { watchlistId, conditions: [{ condition: "crossing-down", price: 30, target: rsi }], firing: "once-per-bar", interval: "1D", sessions: ["core"], note: "", status: "active" };
+}
 
 export type IndicatorAlertInfo = { of: string | null; against: string | null; paused: string | null };
 
@@ -397,10 +423,10 @@ export const conditionInputOf = ({ condition, price, target }: AlertConditionInp
 /** The input of an existing alert, for PUT. An expired one (#198) is sent as active with its
  * expiry, which keeps it expired: expired is the server's to say, never set. */
 export function inputOf(alert: PriceAlert): PriceAlertInput {
-  const { symbol, conditions, firing, interval, sessions, note, webhook, expiresOn } = alert;
+  const { symbol, watchlistId, conditions, firing, interval, sessions, note, webhook, expiresOn } = alert;
   const status = alert.status === "expired" ? "active" : alert.status;
   return {
-    symbol,
+    ...(watchlistId !== undefined ? { watchlistId } : { symbol }),
     conditions: conditions.map(conditionInputOf),
     firing,
     interval,

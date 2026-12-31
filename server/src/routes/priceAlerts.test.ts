@@ -8,7 +8,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { memorySettingsStore, setSettingsStore, setStoredSetting } from "../config.js";
 import type { Fetch } from "../priceAlerts/delivery.js";
 import { openDrawingStore, type Drawing, type DrawingStore } from "../drawings.js";
+import type { PriceAlertInput } from "../priceAlerts/alerts.js";
 import { openPriceAlertStore, type PriceAlertStore } from "../priceAlerts/store.js";
+import { openWatchlistStore, type WatchlistStore } from "../watchlists.js";
 import { registerCoreIndicators } from "../indicators/builtins.js";
 import { createIndicatorRegistry, defineIndicator } from "../indicators/registry.js";
 
@@ -26,6 +28,7 @@ let mountPriceAlertRoutes: (typeof import("./priceAlerts.js"))["mountPriceAlertR
 let sqlite: Database.Database;
 let store: PriceAlertStore;
 let drawings: DrawingStore;
+let watchlists: WatchlistStore;
 let app: express.Express;
 let sent: Array<{ url: string; init: RequestInit }>;
 let answer: () => Response;
@@ -86,6 +89,7 @@ beforeEach(() => {
   sqlite = new Database(":memory:");
   store = openPriceAlertStore(sqlite);
   drawings = openDrawingStore(sqlite);
+  watchlists = openWatchlistStore(sqlite);
   setSettingsStore(memorySettingsStore());
   sent = [];
   exampleOn = true;
@@ -100,6 +104,7 @@ beforeEach(() => {
     store,
     allHours: (s) => s === "BTC",
     drawing: drawings.get,
+    watchlist: watchlists.get,
     indicators,
     fetch: fakeFetch as unknown as Fetch,
     webhook: { fetch: fakeFetch as unknown as Fetch, lookup: async (host) => (host === "metadata.example" ? ["169.254.169.254"] : ["192.168.1.20"]) },
@@ -501,5 +506,62 @@ describe("alerts of several conditions (#200)", () => {
     const [after] = store.active();
     expect(after.state).toEqual({ lastFiredBar: null, conditions: [] });
     expect(after.revision).toBe(checked.revision + 1);
+  });
+});
+
+describe("Watchlist alerts (#201)", () => {
+  const { symbol: _symbol, ...unnamed } = alert;
+  const tech = (userId = ANN) => {
+    const made = watchlists.create(userId, "Tech", ["AAPL", "MSFT", "NVDA"]);
+    if (typeof made === "string") throw new Error(made);
+    return made;
+  };
+  const rsiBelow30 = {
+    condition: "crossing-down",
+    price: 30,
+    target: { kind: "indicator", of: { indicator: "rsi", params: {}, output: "rsi" }, against: "level" },
+  };
+
+  it("makes one on a Watchlist of the User's, answered with the list as it is now and on no symbol's list", async () => {
+    const list = tech();
+    const made = await call("POST", "/api/alerts", ann, { alert: { ...unnamed, watchlistId: list.id, conditions: [crossUp, rsiBelow30] } });
+    expect(made.status).toBe(201);
+    expect(made.body.alert).toMatchObject({ watchlistId: list.id, watchlist: { id: list.id, name: "Tech", symbols: 3 }, allHours: false });
+    expect(made.body.alert.symbol).toBeUndefined();
+    expect(made.body.alert.conditions[1]).toMatchObject({ target: { of: { params: { length: 14 } } }, indicator: { of: "RSI 14", against: null, paused: null } });
+    expect((await call("GET", "/api/alerts?symbol=AAPL", ann)).body.alerts).toEqual([]);
+    watchlists.update(ANN, list.id, { symbols: ["AAPL"] });
+    expect((await call("GET", "/api/alerts", ann)).body.alerts[0].watchlist).toEqual({ id: list.id, name: "Tech", symbols: 1 });
+  });
+
+  it("refuses a symbol and a Watchlist both, a Watchlist that isn't the User's, and a condition on a Drawing or naming a symbol", async () => {
+    const list = tech();
+    const bea = tech(BEA);
+    const refused = [
+      { ...alert, watchlistId: list.id },
+      { ...unnamed, watchlistId: bea.id },
+      { ...unnamed, watchlistId: 0 },
+      { ...unnamed, watchlistId: list.id, conditions: [{ ...crossUp, target: { kind: "drawing", drawingId: "d1" } }] },
+      { ...unnamed, watchlistId: list.id, conditions: [{ ...crossUp, symbol: "AAPL" }] },
+    ];
+    const errors = [];
+    for (const body of refused) {
+      const res = await call("POST", "/api/alerts", ann, { alert: body });
+      expect(res.status).toBe(400);
+      errors.push(res.body.error);
+    }
+    expect(errors).toEqual([
+      "A Price Alert names a symbol or a Watchlist, not both.",
+      "There's no such Watchlist of yours.",
+      "A Watchlist alert names one of your Watchlists by its id.",
+      "A Watchlist alert's conditions are on the price or an Indicator: a line Drawing is on one symbol.",
+      "A Watchlist alert's conditions are on each symbol on its Watchlist: they name no symbol.",
+    ]);
+    expect(store.list(ANN)).toEqual([]);
+  });
+
+  it("answers one whose Watchlist is gone with none", async () => {
+    store.create(ANN, { ...(unnamed as Omit<PriceAlertInput, "conditions">), conditions: [{ condition: "crossing-up", price: 200 }], watchlistId: 999 });
+    expect((await call("GET", "/api/alerts", ann)).body.alerts[0]).toMatchObject({ watchlistId: 999, watchlist: null });
   });
 });

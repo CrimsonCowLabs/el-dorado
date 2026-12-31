@@ -264,9 +264,16 @@ mountMarkerRoutes(app);
 const drawingStore = openDrawingStore(db);
 const priceAlertStore = openPriceAlertStore(db);
 mountDrawingRoutes(app, drawingStore, priceAlertStore);
-mountWatchlistRoutes(app, watchlistStore);
+// Deleting a Watchlist deletes its Watchlist alerts (#201).
+mountWatchlistRoutes(app, watchlistStore, priceAlertStore);
 const watchedAllHours = (symbol: string) => CRYPTO_SYMBOLS.has(symbol);
-mountPriceAlertRoutes(app, { store: priceAlertStore, allHours: watchedAllHours, drawing: drawingStore.get, indicators: indicatorRegistry });
+mountPriceAlertRoutes(app, {
+  store: priceAlertStore,
+  allHours: watchedAllHours,
+  drawing: drawingStore.get,
+  watchlist: watchlistStore.get,
+  indicators: indicatorRegistry,
+});
 // Chart Overlays (#164, ADR-0028): earnings, insider and Congress trades and each Plugin's events,
 // marked on the chart at their time.
 mountChartOverlayRoutes(app, chartOverlayRegistry);
@@ -350,6 +357,8 @@ startFillImports(brokerRegistry);
 startPriceAlertChecks({
   store: priceAlertStore,
   drawing: drawingStore.get,
+  // #201: a Watchlist alert watches its list as it is at each check.
+  watchlist: watchlistStore.get,
   quotes: (symbols) => getQuotesBySymbol(symbols, { lastKnown: false }),
   allHours: watchedAllHours,
   channels: userChannels,

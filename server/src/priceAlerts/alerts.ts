@@ -19,6 +19,12 @@
 // crossing counts for the rest of the bar it happens in (ConditionState's crossedInBar), so a
 // cross and a level that comes to hold later in that bar fire together; a level condition counts
 // while it holds. The API takes and answers the list as it is kept (`conditions`).
+//
+// A Watchlist alert (#201) names one of its User's Watchlists (`watchlistId`) instead of a
+// symbol: its condition list is watched on every symbol on the list, each with its own memory
+// (AlertState's `symbols`), and fires for each symbol where the conditions come to hold, naming
+// it. Its conditions are on the price and on Indicators, never a line Drawing, which is on one
+// symbol. watchlistAlerts.ts says which of its symbols a round checks.
 import { isDrawingId } from "../drawings.js";
 import { checkConditionList, conditionMet, seriesConditionAt, type Condition, type ConditionCheck } from "./conditions.js";
 import type { IndicatorAlertNames, IndicatorAlertSeries } from "./indicatorAlerts.js";
@@ -82,7 +88,11 @@ export const isIndicatorTarget = (target: AlertTarget | undefined): target is In
 
 /** What the User sets on an alert. */
 export interface PriceAlertInput {
-  symbol: string;
+  /** The symbol it watches; none on a Watchlist alert (#201), which names `watchlistId` instead. */
+  symbol?: string;
+  /** On a Watchlist alert (#201): the User's Watchlist whose every symbol it watches, as the list
+   * is at each check. Exactly one of `symbol` and `watchlistId` is set. */
+  watchlistId?: number;
   /** What it watches (#199, #200): one to ALERT_CONDITIONS_MAX conditions that must all hold,
    * each on the alert's symbol. On a Drawing, a condition's `price` is the line's level when the
    * alert was last saved, which the server sets; the checks read the line itself. */
@@ -124,6 +134,20 @@ export interface AlertState {
   lastFiredBar: string | null;
   /** Each condition's own memory, in the list's order; none yet for a condition never checked. */
   conditions: ConditionState[];
+  /** On a Watchlist alert (#201): each symbol's own memory, by symbol, for the symbols on the
+   * list when it was last checked; a symbol with none yet has never been checked. The alert's
+   * own `lastFiredBar` and `conditions` stay empty. */
+  symbols?: Record<string, SymbolAlertState>;
+}
+
+/** What the checker remembers of one symbol of a Watchlist alert (#201): what an alert of its own
+ * would, when it was last checked (epoch ms), so the round's checks go round the list, and on a
+ * `once` alert whether it has fired for this symbol, which it then never does again. */
+export interface SymbolAlertState {
+  lastFiredBar: string | null;
+  conditions: ConditionState[];
+  checkedAt: number;
+  done?: boolean;
 }
 
 export const NO_CONDITION_STATE: ConditionState = { lastPrice: null };
@@ -177,6 +201,9 @@ export type AlertCheck =
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const oneOf = <T extends string>(choices: readonly T[], v: unknown): v is T => typeof v === "string" && (choices as readonly string[]).includes(v);
+/** Whether a value is a Watchlist's id, as watchlists.ts numbers them. */
+const isWatchlistId = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+
 // The web app's symbols (web/lib/symbol.ts), as a Drawing's: AAPL, BRK-B, ^GSPC, EURUSD=X, M&M.NS.
 const SYMBOL_RE = /^(?=.*[A-Z0-9])[A-Z0-9.\-^=&]{1,20}$/;
 
@@ -186,15 +213,18 @@ export const isAlertSymbol = (v: unknown): v is string => typeof v === "string" 
 /** What is wrong with one of an alert's `count` conditions, naming which (the `index`th) when it has several. */
 export const conditionProblemOf = (problem: string, index: number, count: number): string => (count > 1 ? `Condition ${index + 1}: ${problem}` : problem);
 
-/** Why a value isn't one condition of an alert on `symbol`, or null. */
-function conditionProblem(value: unknown, symbol: string): string | null {
+/** Why a value isn't one condition of an alert on `symbol`, or of a Watchlist alert (null), or null. */
+function conditionProblem(value: unknown, symbol: string | null): string | null {
   if (!isObject(value)) return "A Price Alert's condition is an object: { condition, price, target? }.";
   const { condition, price, target } = value;
-  // A condition is on its alert's symbol (#200): it may say so, and may not name another.
-  if (value.symbol !== undefined && value.symbol !== symbol) return `A Price Alert's conditions are all on its symbol, ${symbol}.`;
+  // A condition is on its alert's symbol (#200): it may say so, and may not name another. A
+  // Watchlist alert's are on each of its symbols in turn (#201), so they name none.
+  if (symbol === null && value.symbol !== undefined) return "A Watchlist alert's conditions are on each symbol on its Watchlist: they name no symbol.";
+  if (symbol !== null && value.symbol !== undefined && value.symbol !== symbol) return `A Price Alert's conditions are all on its symbol, ${symbol}.`;
   if (!oneOf(ALERT_CONDITIONS, condition)) return `A Price Alert's condition is one of ${ALERT_CONDITIONS.join(", ")}.`;
   if (target !== undefined) {
     if (!isObject(target) || (target.kind !== "drawing" && target.kind !== "indicator")) return "A Price Alert's target is a Drawing, an Indicator, or none.";
+    if (target.kind === "drawing" && symbol === null) return "A Watchlist alert's conditions are on the price or an Indicator: a line Drawing is on one symbol.";
     if (target.kind === "drawing" && !isDrawingId(target.drawingId)) return "A Price Alert's Drawing is named by its id.";
     if (target.kind === "indicator") {
       const problem = indicatorTargetShapeProblem(target);
@@ -210,12 +240,15 @@ function conditionProblem(value: unknown, symbol: string): string | null {
 /** Why a value isn't an alert's input as the API takes it (PriceAlertInput), or null when it is one. */
 export function alertInputProblem(value: unknown): string | null {
   if (!isObject(value)) return "A Price Alert is an object.";
-  const { symbol, conditions, firing, interval, sessions, note, status, webhook, expiresOn } = value;
-  if (!isAlertSymbol(symbol)) return "A Price Alert's symbol is an upper-case symbol.";
+  const { symbol, watchlistId, conditions, firing, interval, sessions, note, status, webhook, expiresOn } = value;
+  const onWatchlist = watchlistId !== undefined && watchlistId !== null;
+  if (onWatchlist && symbol !== undefined && symbol !== null) return "A Price Alert names a symbol or a Watchlist, not both.";
+  if (onWatchlist && !isWatchlistId(watchlistId)) return "A Watchlist alert names one of your Watchlists by its id.";
+  if (!onWatchlist && !isAlertSymbol(symbol)) return "A Price Alert's symbol is an upper-case symbol.";
   if (!Array.isArray(conditions) || conditions.length === 0) return "A Price Alert watches a list of conditions, at least one.";
   if (conditions.length > ALERT_CONDITIONS_MAX) return `A Price Alert joins at most ${ALERT_CONDITIONS_MAX} conditions.`;
   for (const [i, condition] of conditions.entries()) {
-    const problem = conditionProblem(condition, symbol);
+    const problem = conditionProblem(condition, onWatchlist ? null : (symbol as string));
     if (problem) return conditionProblemOf(problem, i, conditions.length);
   }
   if (!oneOf(ALERT_FIRINGS, firing)) return `A Price Alert fires ${ALERT_FIRINGS.join(" or ")}.`;
@@ -316,9 +349,9 @@ export function conditionOf(value: Condition): Condition {
 
 /** Only an alert's own fields, in session order with no repeats, so nothing else sent along is kept. */
 export function alertInputOf(value: PriceAlertInput): PriceAlertInput {
-  const { symbol, conditions, firing, interval, sessions, note, status, webhook, expiresOn } = value;
+  const { symbol, watchlistId, conditions, firing, interval, sessions, note, status, webhook, expiresOn } = value;
   const kept: PriceAlertInput = {
-    symbol,
+    ...(watchlistId !== undefined && watchlistId !== null ? { watchlistId } : { symbol }),
     conditions: conditions.map(conditionOf),
     firing,
     interval,
@@ -594,12 +627,17 @@ export function formatAlertPrice(price: number): string {
 
 /** What an alert says when it fires: the symbol, what happened (on a line, which line and its
  * level then), the price and the Market Data Source it came from, whether that price was
- * real-time or delayed, then the User's note. One of more than one condition (#200) names every
+ * real-time or delayed, then (on a Watchlist alert, #201) the Watchlist's name and the User's note. One of more than one condition (#200) names every
  * one: "AAPL: price is above its SMA 200 at 180.00 and RSI 14 at 28.50 is below 30.00 on the 1D
  * bar of 2026-12-30: price 181.20 from Nasdaq, real-time." */
-export function alertMessage(alert: Pick<PriceAlertInput, "symbol" | "conditions" | "note" | "interval">, fire: AlertFire): string {
+export function alertMessage(
+  alert: Pick<PriceAlertInput, "conditions" | "note" | "interval"> & { symbol: string },
+  fire: AlertFire,
+  watchlistName?: string
+): string {
   const from = `${formatAlertPrice(fire.price)} from ${sourceLabel(fire.source)}, ${fire.delayed ? "delayed" : "real-time"}`;
-  const note = alert.note ? ` ${alert.note}` : "";
+  // A Watchlist alert's (#201) names the list the symbol is on, before the User's note.
+  const note = (watchlistName === undefined ? "" : ` On Watchlist ${watchlistName}.`) + (alert.note ? ` ${alert.note}` : "");
   // On an Indicator (#171): the bar it fired on, and the crossing line's value there.
   const bar = fire.barTime === undefined ? "" : ` on the ${alert.interval} bar of ${barTimeLabel(fire.barTime, alert.interval)}`;
   if (alert.conditions.length > 1) {

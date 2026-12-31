@@ -12,6 +12,7 @@ import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-quer
 import { useMemo } from "react";
 import type { WidgetInstance } from "../store/terminal";
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from "./api";
+import { PRICE_ALERTS_QUERY_KEY } from "./priceAlerts";
 
 export type Watchlist = { id: number; name: string; symbols: string[] };
 
@@ -145,7 +146,12 @@ export function useWatchlists(): Watchlists {
           () => apiPut(`${WATCHLISTS_PATH}/order`, { ids })
         );
       },
-      remove: (id) => send(qc, (lists) => lists.filter((w) => w.id !== id), () => apiDelete(`${WATCHLISTS_PATH}/${id}`)),
+      // Its Watchlist alerts (#201) go with it, on the server.
+      remove: (id) =>
+        send(qc, (lists) => lists.filter((w) => w.id !== id), () => apiDelete(`${WATCHLISTS_PATH}/${id}`)).then((done) => {
+          void qc.invalidateQueries({ queryKey: PRICE_ALERTS_QUERY_KEY });
+          return done;
+        }),
       addSymbol: (id, symbol) => setSymbols(id, (was) => (was.includes(symbol) ? was : [...was, symbol])),
       removeSymbol: (id, symbol) => setSymbols(id, (was) => was.filter((s) => s !== symbol)),
     };

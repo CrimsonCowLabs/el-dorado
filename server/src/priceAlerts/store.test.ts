@@ -199,3 +199,49 @@ describe("alerts on a line Drawing (#166)", () => {
     db.close();
   });
 });
+
+describe("a Watchlist alert in the store (#201)", () => {
+  const onList = (watchlistId: number) => {
+    const { symbol: _symbol, ...rest } = listed(input);
+    return { ...rest, watchlistId };
+  };
+
+  it("is kept on its Watchlist, on no symbol's list, and goes when its Watchlist is deleted", () => {
+    const db = new Database(path);
+    const store = openPriceAlertStore(db);
+    const alert = store.create(ANN, onList(7))!;
+    store.create(ANN, onList(8));
+    store.create(BEA, onList(7));
+    expect(alert).toMatchObject({ watchlistId: 7, status: "active" });
+    expect(alert.symbol).toBeUndefined();
+    expect(store.list(ANN, "AAPL")).toEqual([]);
+    expect(store.watchlistDeleted(ANN, 7)).toBe(1);
+    expect(store.list(ANN).map((a) => a.watchlistId)).toEqual([8]);
+    expect(store.list(BEA)).toHaveLength(1);
+    db.close();
+  });
+
+  it("records a round's fires as a notice for each symbol, only for the revision checked", () => {
+    const db = new Database(path);
+    const store = openPriceAlertStore(db);
+    const alert = store.create(ANN, onList(7))!;
+    const [checked] = store.active();
+    const state = { lastFiredBar: null, conditions: [], symbols: { AAPL: { lastFiredBar: null, conditions: [{ lastPrice: 201 }], checkedAt: fire.at, done: true } } };
+    const notices = store.recordWatchlistRound(checked, state, [
+      { symbol: "AAPL", fire, message: "AAPL crossed 200.00" },
+      { symbol: "MSFT", fire: { ...fire, price: 202 }, message: "MSFT crossed 200.00" },
+    ]);
+    expect(notices.map((n) => [n.symbol, n.alertId, n.price])).toEqual([
+      ["AAPL", alert.id, 201],
+      ["MSFT", alert.id, 202],
+    ]);
+    expect(store.get(ANN, alert.id)).toMatchObject({ status: "active", lastFiredAt: new Date(fire.at).toISOString() });
+    expect(store.active()[0].state).toEqual(state);
+    // Edited since: nothing is recorded.
+    store.update(ANN, alert.id, onList(7));
+    expect(store.recordWatchlistRound(checked, state, [{ symbol: "AAPL", fire, message: "late" }])).toEqual([]);
+    expect(store.notices(ANN).notices).toHaveLength(2);
+    expect(store.active()[0].state).toEqual({ lastFiredBar: null, conditions: [] });
+    db.close();
+  });
+});

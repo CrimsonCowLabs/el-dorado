@@ -27,6 +27,11 @@
 //
 // An alert past its expiry (#198) isn't checked: by the job's own clock, at the round's start and
 // again once the quotes are in, so a round that runs over midnight New York time never fires one.
+//
+// A Watchlist alert (#201) is checked on its Watchlist's symbols as the list is at this round,
+// each as an alert of its own would be, with its own memory, and fires for each symbol where its
+// conditions come to hold; a round checks at most WATCHLIST_SYMBOLS_PER_ROUND of them, going round
+// a longer list (watchlistAlerts.ts). Their quotes are asked with every other alert's, once.
 import { marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
 import type { Drawing } from "../drawings.js";
 import {
@@ -40,7 +45,10 @@ import {
   type AlertFire,
   type AlertLine,
   type AlertQuote,
+  type AlertSession,
+  type AlertState,
   type ConditionReading,
+  type SymbolAlertState,
 } from "./alerts.js";
 import type { Condition } from "./conditions.js";
 import {
@@ -52,6 +60,7 @@ import {
 import { alertLineOf, lineKey, lineLevelAt, lineName } from "./lines.js";
 import type { ChannelConfigs, deliver as deliverFn } from "./delivery.js";
 import type { AlertNotice, CheckedAlert, PriceAlertStore } from "./store.js";
+import { symbolAlertState, watchlistStateAfter, watchlistSymbolsToCheck } from "./watchlistAlerts.js";
 import type { AlertWebhook, WebhookPayload, sendWebhook as sendWebhookFn } from "./webhook.js";
 
 /** How often the alerts are checked. A quote is cached for about a second, so every alert on a
@@ -69,6 +78,8 @@ export interface PriceAlertJobDeps {
   store: PriceAlertStore;
   /** One of a User's Drawings as kept now, or null. */
   drawing: (userId: number, id: string) => Drawing | null;
+  /** One of a User's Watchlists as kept now (#201), or null: what a Watchlist alert watches. */
+  watchlist: (userId: number, id: number) => { name: string; symbols: string[] } | null;
   /** Live quotes by symbol, through the Market Data Source order, with no last-known ones. */
   quotes: (symbols: string[]) => Promise<Map<string, JobQuote>>;
   /** Whether a symbol is watched at all hours (crypto). */
@@ -86,12 +97,16 @@ export interface PriceAlertJobDeps {
   log?: (line: string) => void;
 }
 
-/** Whether an alert could fire at `now`: crypto's always, a stock's in a session it watches. */
-function mayFireNow(checked: CheckedAlert, now: number, allHours: boolean): boolean {
+/** Whether an alert watching `sessions` could fire at `now`: on crypto always, on a stock in a session it watches. */
+function mayFireNow(sessions: readonly AlertSession[], now: number, allHours: boolean): boolean {
   if (allHours) return true;
   const { equity } = marketSession(new Date(now));
-  return equity !== "closed" && (checked.alert.sessions as string[]).includes(equity);
+  return equity !== "closed" && (sessions as readonly string[]).includes(equity);
 }
+
+/** A Watchlist alert (#201) as an alert of its own on one of its symbols, with that symbol's memory. */
+type OnSymbol = CheckedAlert & { alert: CheckedAlert["alert"] & { symbol: string } };
+const onSymbol = (checked: CheckedAlert, symbol: string, state: AlertState): OnSymbol => ({ ...checked, alert: { ...checked.alert, symbol }, state });
 
 function alertQuoteOf(quote: JobQuote | undefined): AlertQuote | null {
   if (!quote || typeof quote.price !== "number" || !Number.isFinite(quote.price)) return null;
@@ -100,8 +115,10 @@ function alertQuoteOf(quote: JobQuote | undefined): AlertQuote | null {
 
 /** The line a condition is on, as this check reads it: undefined for one on the alert's own
  * price, null when its Drawing is gone or isn't a line on the alert's symbol. */
-function lineOf(deps: PriceAlertJobDeps, checked: CheckedAlert, { target }: Condition): AlertLine | null | undefined {
+function lineOf(deps: PriceAlertJobDeps, checked: OnSymbol, { target }: Condition): AlertLine | null | undefined {
   if (target?.kind !== "drawing") return undefined;
+  // A Watchlist alert's conditions are never on a Drawing, which is on one symbol.
+  if (checked.alert.watchlistId !== undefined) return null;
   const drawing = alertLineOf(deps.drawing(checked.userId, target.drawingId), checked.alert.symbol);
   if (!drawing) return null;
   return { levelAt: (at) => lineLevelAt(drawing, at), key: lineKey(drawing), name: lineName(drawing.tool) };
@@ -127,7 +144,7 @@ async function deliverNotice(deps: PriceAlertJobDeps, userId: number, notice: Al
 }
 
 /** POSTs a fire to its alert's webhook and keeps how it went on the notice. Never throws. */
-async function deliverWebhook(deps: PriceAlertJobDeps, checked: CheckedAlert, notice: AlertNotice, fire: AlertFire): Promise<void> {
+async function deliverWebhook(deps: PriceAlertJobDeps, checked: OnSymbol, notice: AlertNotice, fire: AlertFire): Promise<void> {
   const log = deps.log ?? console.error;
   const { alert, userId } = checked;
   if (!alert.webhook) return;
@@ -155,11 +172,12 @@ async function deliverWebhook(deps: PriceAlertJobDeps, checked: CheckedAlert, no
 
 // The alerts whose Indicator couldn't be calculated, with why, so a lasting failure (a Plugin's
 // calculation that throws, bars no source serves) is logged once, not every round, and again
-// should it fail after a round that worked.
+// should it fail after a round that worked. A Watchlist alert's, once for each symbol.
 const loggedFailures = new Map<string, string>();
-function logOnce(deps: PriceAlertJobDeps, alertId: string, line: string): void {
-  if (loggedFailures.get(alertId) === line) return;
-  loggedFailures.set(alertId, line);
+const failureKey = ({ alert }: OnSymbol) => (alert.watchlistId === undefined ? alert.id : `${alert.id}|${alert.symbol}`);
+function logOnce(deps: PriceAlertJobDeps, key: string, line: string): void {
+  if (loggedFailures.get(key) === line) return;
+  loggedFailures.set(key, line);
   (deps.log ?? console.error)(line);
 }
 
@@ -168,7 +186,7 @@ function logOnce(deps: PriceAlertJobDeps, alertId: string, line: string): void {
  * checked this round. */
 async function readingsOf(
   deps: PriceAlertJobDeps,
-  checked: CheckedAlert,
+  checked: OnSymbol,
   seriesOf: ReturnType<typeof indicatorAlertCalculator>,
   quote: AlertQuote | null,
   checkedAt: number,
@@ -184,7 +202,7 @@ async function readingsOf(
         const series = await seriesOf({ ...alert, target }, quote, checkedAt, allHours);
         readings.push({ kind: "indicator", series, names: indicatorAlertNames(deps.indicators.registry, target) });
       } catch (err) {
-        logOnce(deps, alert.id, `[alerts] Couldn't check User ${checked.userId}'s ${alert.symbol} alert on an Indicator: ${err instanceof Error ? err.message : String(err)}`);
+        logOnce(deps, failureKey(checked), `[alerts] Couldn't check User ${checked.userId}'s ${alert.symbol} alert on an Indicator: ${err instanceof Error ? err.message : String(err)}`);
         return null;
       }
       continue;
@@ -193,20 +211,42 @@ async function readingsOf(
     if (line === null) return null;
     readings.push({ kind: "price", line });
   }
-  loggedFailures.delete(alert.id);
+  loggedFailures.delete(failureKey(checked));
   return readings;
 }
+
+/** A Watchlist alert (#201) due this round: its list as it is now and the symbols it checks. */
+type DueList = { checked: CheckedAlert; name: string; listed: string[]; symbols: string[] };
 
 /** Checks every active alert once. Resolves once every fire is recorded and sent. */
 export async function checkPriceAlerts(deps: PriceAlertJobDeps): Promise<AlertNotice[]> {
   const now = (deps.now ?? Date.now)();
-  const due = deps.store.active().filter((c) => !isAlertExpired(c.alert, now) && mayFireNow(c, now, deps.allHours(c.alert.symbol)));
-  if (due.length === 0) return [];
-  const quotes = await deps.quotes([...new Set(due.map((c) => c.alert.symbol))]);
+  const due: OnSymbol[] = [];
+  const lists: DueList[] = [];
+  for (const checked of deps.store.active()) {
+    const { alert } = checked;
+    if (isAlertExpired(alert, now)) continue;
+    if (alert.watchlistId === undefined) {
+      if (alert.symbol !== undefined && mayFireNow(alert.sessions, now, deps.allHours(alert.symbol))) due.push(checked as OnSymbol);
+      continue;
+    }
+    // Its Watchlist as it is now: one just deleted takes its alerts with it.
+    const list = deps.watchlist(checked.userId, alert.watchlistId);
+    if (!list) continue;
+    const symbols = watchlistSymbolsToCheck(list.symbols, checked.state, (symbol) => mayFireNow(alert.sessions, now, deps.allHours(symbol)));
+    lists.push({ checked, name: list.name, listed: list.symbols, symbols });
+  }
+  const asked = [...new Set([...due.map((c) => c.alert.symbol), ...lists.flatMap((l) => l.symbols)])];
+  if (asked.length === 0) return [];
+  const quotes = await deps.quotes(asked);
   const fired: Array<{ userId: number; notice: AlertNotice }> = [];
   // The time is read again after the quotes, which can take a while to come.
   const checkedAt = (deps.now ?? Date.now)();
   const seriesOf = indicatorAlertCalculator(deps.indicators);
+  const sendWebhook = (checked: OnSymbol, notice: AlertNotice, fire: AlertFire) => {
+    if (!checked.alert.webhook) return;
+    deps.settle?.(deliverWebhook(deps, checked, notice, fire));
+  };
   for (const checked of due) {
     const { alert } = checked;
     if (isAlertExpired(alert, checkedAt)) continue;
@@ -220,9 +260,35 @@ export async function checkPriceAlerts(deps: PriceAlertJobDeps): Promise<AlertNo
     const notice = deps.store.recordFire(checked, result.state, result.fire, alertMessage(alert, result.fire));
     if (!notice) continue;
     fired.push({ userId: checked.userId, notice });
-    if (alert.webhook) {
-      const sent = deliverWebhook(deps, checked, notice, result.fire);
-      deps.settle?.(sent);
+    sendWebhook(checked, notice, result.fire);
+  }
+  for (const list of lists) {
+    const { checked } = list;
+    if (list.symbols.length === 0 || isAlertExpired(checked.alert, checkedAt)) continue;
+    const memory = new Map<string, SymbolAlertState>();
+    const fires: Array<{ symbol: string; fire: AlertFire; message: string; on: OnSymbol }> = [];
+    for (const symbol of list.symbols) {
+      const on = onSymbol(checked, symbol, symbolAlertState(checked.state, symbol));
+      const keep = (state: AlertState, done = false) =>
+        memory.set(symbol, { lastFiredBar: state.lastFiredBar, conditions: state.conditions, checkedAt, ...(done && { done }) });
+      const quote = alertQuoteOf(quotes.get(symbol));
+      const allHours = deps.allHours(symbol);
+      const readings = await readingsOf(deps, on, seriesOf, quote, checkedAt, allHours);
+      const result = readings ? checkAlert(on.alert, quote, on.state, checkedAt, allHours, readings) : null;
+      // Skipped (no price, a session it doesn't watch, a condition that can't be read): only when it was checked.
+      if (!result || result.kind === "skip") keep(on.state);
+      else if (result.kind === "watch") keep(result.state);
+      else {
+        // A once alert is done for this symbol (watchlistAlerts.ts).
+        keep(result.state, checked.alert.firing === "once");
+        fires.push({ symbol, fire: result.fire, message: alertMessage(on.alert, result.fire, list.name), on });
+      }
+    }
+    const notices = deps.store.recordWatchlistRound(checked, watchlistStateAfter(list.listed, checked.state, memory), fires);
+    for (const notice of notices) {
+      fired.push({ userId: checked.userId, notice });
+      const fire = fires.find((f) => f.symbol === notice.symbol);
+      if (fire) sendWebhook(fire.on, notice, fire.fire);
     }
   }
   await Promise.all(fired.map(({ userId, notice }) => deliverNotice(deps, userId, notice)));

@@ -110,6 +110,7 @@ describe("alerts kept before condition lists (#199)", () => {
     const fired = await checkPriceAlerts({
       store,
       drawing: () => null,
+      watchlist: () => null,
       quotes: async () => new Map([["AAPL", { price: 201, source: "nasdaq", time: null }]]),
       allHours: () => false,
       channels: () => ({}),

@@ -53,9 +53,20 @@ let alerts: PriceAlert[];
 let notices: AlertNotice[];
 let puts: Array<{ url: string; body: unknown }>;
 let webhookTests: unknown[];
+let posts: unknown[];
+const WATCHLISTS = [
+  { id: 1, name: "Watchlist", symbols: ["AAPL", "MSFT"] },
+  { id: 2, name: "Tech", symbols: ["NVDA", "AMD", "TSM"] },
+];
 const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   const method = init?.method ?? "GET";
   if (url === "/api/alerts" && method === "GET") return new Response(JSON.stringify({ alerts }));
+  if (url === "/api/watchlists") return new Response(JSON.stringify({ watchlists: WATCHLISTS }));
+  if (url === "/api/alerts" && method === "POST") {
+    const body = JSON.parse(String(init?.body));
+    posts.push(body);
+    return new Response(JSON.stringify({ alert: { ...alert("new"), ...body.alert } }), { status: 201 });
+  }
   if (url === "/api/indicators") return new Response(JSON.stringify({ indicators: [SMA_INFO, MACD_INFO] }));
   if (url === "/api/alerts/notices") return new Response(JSON.stringify({ notices, unseen: notices.filter((n) => !n.seen).length }));
   if (url === "/api/alerts/webhook/test") {
@@ -87,6 +98,7 @@ beforeEach(() => {
   notices = [];
   puts = [];
   webhookTests = [];
+  posts = [];
 });
 afterEach(() => {
   cleanup();
@@ -384,5 +396,44 @@ describe("PriceAlertsWidget", () => {
     fireEvent.click(await screen.findByRole("tab", { name: /^Fired · 1 new/ }));
     expect(await screen.findByText("AAPL crossed 200.00: 201.00 from tastytrade, delayed.")).toBeTruthy();
     expect(screen.getByText("Sent by ntfy")).toBeTruthy();
+  });
+
+  describe("a Watchlist alert (#201)", () => {
+    it("is made on one of the User's Watchlists, RSI 14 crossing down 30 on 1D bars by default", async () => {
+      show();
+      const make = await screen.findByRole("button", { name: "+ Watchlist alert" });
+      await waitFor(() => expect(make).toHaveProperty("disabled", false));
+      fireEvent.click(make);
+      const form = await screen.findByRole("form", { name: "Create alert for Watchlist Watchlist" });
+      fireEvent.change(within(form).getByLabelText("Watchlist"), { target: { value: "2" } });
+      expect(screen.getByRole("form", { name: "Create alert for Watchlist Tech" })).toBeTruthy();
+      expect(within(form).getByText(/crypto: all hours/)).toBeTruthy();
+      fireEvent.click(within(form).getByRole("button", { name: "Create alert" }));
+      await waitFor(() => expect(posts).toHaveLength(1));
+      const sent = (posts[0] as { alert: Record<string, unknown> }).alert;
+      expect(sent).toMatchObject({
+        watchlistId: 2,
+        conditions: [{ condition: "crossing-down", price: 30, target: { kind: "indicator", of: { indicator: "rsi", params: { length: 14 }, output: "rsi" }, against: "level" } }],
+        firing: "once-per-bar",
+        interval: "1D",
+      });
+      expect(sent).not.toHaveProperty("symbol");
+    });
+
+    it("is listed by its Watchlist, and edited on it", async () => {
+      const { symbol: _symbol, ...unnamed } = alert("w-1", { watchlistId: 2, watchlist: { id: 2, name: "Tech", symbols: 3 } });
+      alerts = [unnamed as PriceAlert, alert("w-2", { symbol: undefined, watchlistId: 9, watchlist: null })];
+      show();
+      const items = await screen.findAllByRole("listitem");
+      expect(items.map((li) => li.textContent)).toEqual([
+        expect.stringContaining("Tech (3 symbols)Crossing 200.00"),
+        expect.stringContaining("a Watchlist that's goneCrossing 200.00"),
+      ]);
+      fireEvent.click(screen.getByRole("button", { name: /^Edit Tech/ }));
+      await screen.findByRole("form", { name: "Save alert for Watchlist Tech" });
+      fireEvent.click(screen.getByRole("button", { name: "Save alert" }));
+      await waitFor(() => expect(puts[0]).toEqual({ url: "/api/alerts/w-1", body: { alert: expect.objectContaining({ watchlistId: 2 }) } }));
+      expect((puts[0].body as { alert: object }).alert).not.toHaveProperty("symbol");
+    });
   });
 });

@@ -2,8 +2,18 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { ALERT_DELIVERY_LABEL, settingsItemHref } from "../../lib/settingsBoard";
-import { describeDeliveries, inputOf, noticeTime, type AlertNotice, type PriceAlert, type PriceAlertInput } from "../../lib/priceAlerts";
+import {
+  describeDeliveries,
+  inputOf,
+  newWatchlistAlertInput,
+  noticeTime,
+  type AlertNotice,
+  type PriceAlert,
+  type PriceAlertInput,
+} from "../../lib/priceAlerts";
+import { fetchWatchlists, WATCHLISTS_QUERY_KEY, WATCHLISTS_STALE_MS } from "../../lib/watchlists";
 import PriceAlertForm from "../alerts/PriceAlertForm";
 import PriceAlertList from "../alerts/PriceAlertList";
 import { useAlertActions, useAlertNotices, useAllAlerts } from "../alerts/usePriceAlerts";
@@ -22,10 +32,16 @@ const TABS: Array<{ id: Tab; label: string }> = [
  * resume, and delete; and what fired, newest first, with each message and how its delivery
  * channels took it. New alerts are made on a chart: its Alert button, a right-click on a price,
  * or Alt+A. Where alerts are sent besides the app is Settings › Alert delivery.
+ *
+ * A Watchlist alert (#201) is made here (+ Watchlist alert): its conditions watched on every
+ * symbol of one of the User's Watchlists, listed by the Watchlist's name. Each symbol it fires
+ * for is a notice of its own in Fired, naming the symbol.
  */
 export default function PriceAlertsWidget() {
   const [tab, setTab] = useState<Tab>("active");
   const [editing, setEditing] = useState<{ alert: PriceAlert; key: number } | null>(null);
+  const [making, setMaking] = useState<{ input: PriceAlertInput; key: number } | null>(null);
+  const { data: lists } = useQuery({ queryKey: WATCHLISTS_QUERY_KEY, queryFn: fetchWatchlists, staleTime: WATCHLISTS_STALE_MS });
   const { data: alerts, error } = useAllAlerts();
   const { data: notices } = useAlertNotices();
   const { save } = useAlertActions();
@@ -44,12 +60,27 @@ export default function PriceAlertsWidget() {
             onClick={() => {
               setTab(t.id);
               setEditing(null);
+              setMaking(null);
             }}
           >
             {t.label}
             {t.id === "fired" && (notices?.unseen ?? 0) > 0 ? ` · ${notices?.unseen} new` : ""}
           </button>
         ))}
+        <button
+          type="button"
+          className="term-btn"
+          disabled={!lists?.length}
+          title="One alert on every symbol of a Watchlist, firing for each"
+          onClick={() => {
+            if (!lists?.length) return;
+            save.reset();
+            setEditing(null);
+            setMaking({ input: newWatchlistAlertInput(lists[0].id), key: Date.now() });
+          }}
+        >
+          + Watchlist alert
+        </button>
         <Link href={settingsItemHref("alert-delivery")} className="ml-auto dim hover:text-[var(--amber)]">
           Settings › {ALERT_DELIVERY_LABEL}
         </Link>
@@ -60,7 +91,18 @@ export default function PriceAlertsWidget() {
             Couldn&apos;t load Price Alerts: {(error as Error).message}
           </p>
         )}
-        {editing ? (
+        {making ? (
+          <PriceAlertForm
+            key={making.key}
+            initial={making.input}
+            allHours={false}
+            saving={save.isPending}
+            error={save.error ? (save.error as Error).message : null}
+            submitLabel="Create alert"
+            onSubmit={(input: PriceAlertInput) => save.mutate({ id: null, input }, { onSuccess: () => setMaking(null) })}
+            onCancel={() => setMaking(null)}
+          />
+        ) : editing ? (
           <PriceAlertForm
             key={editing.key}
             initial={inputOf(editing.alert)}
@@ -87,6 +129,7 @@ export default function PriceAlertsWidget() {
             }
             onEdit={(alert) => {
               save.reset();
+              setMaking(null);
               setEditing({ alert, key: Date.now() });
             }}
           />

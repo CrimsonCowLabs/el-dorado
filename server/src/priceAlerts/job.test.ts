@@ -1,12 +1,16 @@
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDrawingStore, type Drawing, type DrawingStore } from "../drawings.js";
+import { registerCoreIndicators } from "../indicators/builtins.js";
 import { createIndicatorRegistry } from "../indicators/registry.js";
+import type { PriceAlertInput } from "./alerts.js";
 import { listed, type OneConditionAlert } from "./alerts.testSupport.js";
 import type { ChannelConfigs, DeliveryResult } from "./delivery.js";
 import type { AlertWebhook, WebhookPayload } from "./webhook.js";
 import { checkPriceAlerts, type JobQuote, type PriceAlertJobDeps } from "./job.js";
 import { openPriceAlertStore, type PriceAlertStore } from "./store.js";
+import { openWatchlistStore, type WatchlistStore } from "../watchlists.js";
+import { WATCHLIST_SYMBOLS_PER_ROUND } from "./watchlistAlerts.js";
 
 // The Price Alert checks (#165), with a fake quote feed and fake channels: nothing here calls a
 // provider, ntfy or Telegram, and no browser is open.
@@ -30,6 +34,7 @@ const input: OneConditionAlert = {
 let db: Database.Database;
 let store: PriceAlertStore;
 let drawings: DrawingStore;
+let watchlists: WatchlistStore;
 let prices: Record<string, JobQuote>;
 let now: number;
 let deliveries: Array<{ configs: ChannelConfigs; message: string }>;
@@ -42,6 +47,7 @@ let settling: Array<Promise<void>>;
 const deps = (): PriceAlertJobDeps => ({
   store,
   drawing: (userId, id) => drawings.get(userId, id),
+  watchlist: (userId, id) => watchlists.get(userId, id),
   quotes: async (symbols) => {
     asked.push(symbols);
     return new Map(symbols.filter((s) => prices[s]).map((s) => [s, prices[s]]));
@@ -71,6 +77,7 @@ beforeEach(() => {
   db = new Database(":memory:");
   store = openPriceAlertStore(db);
   drawings = openDrawingStore(db);
+  watchlists = openWatchlistStore(db);
   prices = {};
   now = CORE;
   deliveries = [];
@@ -305,5 +312,147 @@ describe("an alert's expiry (#198)", () => {
     reads = 0;
     prices.AAPL = { price: 210, source: "nasdaq", time: null };
     expect(await checkPriceAlerts({ ...deps(), now: () => (reads++ === 0 ? now : midnight) })).toHaveLength(1);
+  });
+});
+
+describe("a Watchlist alert (#201)", () => {
+  // Its conditions with no symbol, on a Watchlist of Ann's.
+  const onList = (watchlistId: number, change: Partial<PriceAlertInput> = {}): PriceAlertInput => {
+    const { symbol: _symbol, ...rest } = listed({ ...input, condition: "crossing-up", price: 100 });
+    return { ...rest, watchlistId, ...change };
+  };
+  const tech = (symbols: string[]) => {
+    const made = watchlists.create(ANN, "Tech", symbols);
+    if (typeof made === "string") throw new Error(made);
+    return made;
+  };
+  const round = async (quotes: Record<string, number>, at = now + 15_000) => {
+    now = at;
+    prices = Object.fromEntries(Object.entries(quotes).map(([s, price]) => [s, { price, source: "nasdaq", time: null }]));
+    return checkPriceAlerts(deps());
+  };
+
+  it("fires for each symbol where its conditions come to hold, naming the symbol and its Watchlist", async () => {
+    const list = tech(["AAPL", "MSFT", "NVDA"]);
+    const alert = store.create(ANN, onList(list.id, { note: "Look" }))!;
+    expect(await round({ AAPL: 99, MSFT: 99, NVDA: 101 })).toEqual([]);
+    const fired = await round({ AAPL: 101, MSFT: 99, NVDA: 102 });
+    expect(fired.map((n) => [n.symbol, n.alertId, n.message])).toEqual([
+      ["AAPL", alert.id, "AAPL crossed up through 100.00: 101.00 from Nasdaq, real-time. On Watchlist Tech. Look"],
+    ]);
+    expect((await round({ AAPL: 102, MSFT: 101, NVDA: 102 })).map((n) => n.symbol)).toEqual(["MSFT"]);
+    // A once alert is done for each symbol it fired for, and stays active for the rest.
+    expect(await round({ AAPL: 99, MSFT: 99, NVDA: 99 })).toEqual([]);
+    expect(await round({ AAPL: 101, MSFT: 101, NVDA: 99 })).toEqual([]);
+    expect(store.get(ANN, alert.id)).toMatchObject({ status: "active", watchlistId: list.id });
+    expect((await round({ AAPL: 101, MSFT: 101, NVDA: 101 })).map((n) => n.symbol)).toEqual(["NVDA"]);
+    expect(store.notices(ANN).notices.map((n) => n.symbol)).toEqual(["NVDA", "MSFT", "AAPL"]);
+  });
+
+  it("fires once per bar for each symbol on its own", async () => {
+    const list = tech(["AAPL", "MSFT"]);
+    store.create(ANN, onList(list.id, { conditions: [{ condition: "greater-than", price: 100 }], firing: "once-per-bar", interval: "1m" }));
+    const fired: string[][] = [];
+    for (const s of [0, 20, 40, 60]) fired.push((await round({ AAPL: 101, MSFT: s === 20 ? 101 : 99 }, CORE + s * 1000)).map((n) => n.symbol));
+    expect(fired).toEqual([["AAPL"], ["MSFT"], [], ["AAPL"]]);
+  });
+
+  it("watches the list as it is at each check: a symbol added from the next, one removed no more", async () => {
+    const list = tech(["AAPL"]);
+    store.create(ANN, onList(list.id));
+    await round({ AAPL: 99, TSLA: 99 });
+    expect(asked.at(-1)).toEqual(["AAPL"]);
+    watchlists.update(ANN, list.id, { symbols: ["AAPL", "TSLA"] });
+    await round({ AAPL: 99, TSLA: 99 });
+    // Never checked, TSLA goes first.
+    expect(asked.at(-1)).toEqual(["TSLA", "AAPL"]);
+    expect((await round({ AAPL: 99, TSLA: 99 })).map((n) => n.symbol)).toEqual([]);
+    watchlists.update(ANN, list.id, { symbols: ["TSLA"] });
+    expect(await round({ AAPL: 101, TSLA: 98 })).toEqual([]);
+    expect(asked.at(-1)).toEqual(["TSLA"]);
+    // Put back, AAPL watches afresh: the 99 it saw before it went is forgotten, so 101 isn't a cross.
+    watchlists.update(ANN, list.id, { symbols: ["TSLA", "AAPL"] });
+    expect(await round({ AAPL: 101, TSLA: 98 })).toEqual([]);
+    expect(asked.at(-1)).toEqual(["AAPL", "TSLA"]);
+    expect((await round({ AAPL: 101, TSLA: 101 })).map((n) => n.symbol)).toEqual(["TSLA"]);
+  });
+
+  it("checks a bounded share of a long list each round, going round all of it", async () => {
+    const symbols = Array.from({ length: 1000 }, (_, i) => `S${i}`);
+    const list = tech(symbols);
+    store.create(ANN, onList(list.id));
+    const quotes = Object.fromEntries(symbols.map((s) => [s, 99]));
+    for (let i = 0; i < 40; i++) await round(quotes);
+    expect(Math.max(...asked.map((a) => a.length))).toBe(WATCHLIST_SYMBOLS_PER_ROUND);
+    expect(new Set(asked.flat()).size).toBe(1000);
+    // Each now remembers 99: a round that sees 101 everywhere fires for that round's share only.
+    const fired = await round(Object.fromEntries(symbols.map((s) => [s, 101])));
+    expect(fired).toHaveLength(WATCHLIST_SYMBOLS_PER_ROUND);
+    expect(fired.map((n) => n.symbol)).toEqual(symbols.slice(0, WATCHLIST_SYMBOLS_PER_ROUND));
+  });
+
+  it("asks for each stock only in a session it watches, and crypto at all hours", async () => {
+    const list = tech(["AAPL", "BTC"]);
+    store.create(ANN, onList(list.id));
+    await round({ AAPL: 99, BTC: 99 }, LATE);
+    expect(asked.at(-1)).toEqual(["BTC"]);
+  });
+
+  it("isn't checked once its Watchlist is gone, nor after it is paused or edited during the round", async () => {
+    const list = tech(["AAPL"]);
+    const alert = store.create(ANN, onList(list.id))!;
+    await round({ AAPL: 99 });
+    // Deleting the Watchlist deletes its alerts (routes/watchlists.ts); until then it is skipped.
+    watchlists.create(ANN, "Other");
+    watchlists.remove(ANN, list.id);
+    expect(await round({ AAPL: 101 })).toEqual([]);
+    expect(store.watchlistDeleted(ANN, list.id)).toBe(1);
+    expect(store.get(ANN, alert.id)).toBeNull();
+  });
+
+  it("POSTs each symbol's fire to the alert's webhook, with that symbol", async () => {
+    const list = tech(["AAPL", "MSFT"]);
+    store.create(ANN, onList(list.id, { webhook: { url: "https://hooks.example/x", body: "{{ticker}} {{close}}" } }));
+    await round({ AAPL: 99, MSFT: 99 });
+    const fired = await round({ AAPL: 101, MSFT: 102 });
+    await Promise.all(settling);
+    expect(hooks.map((h) => [h.payload.symbol, h.payload.price])).toEqual([
+      ["AAPL", 101],
+      ["MSFT", 102],
+    ]);
+    expect(store.notices(ANN).notices.find((n) => n.id === fired[0].id)?.deliveries).toEqual({ webhook: { ok: true } });
+  });
+
+  it("reads an Indicator condition on each symbol's own bars", async () => {
+    const list = tech(["UP", "DOWN"]);
+    // 1D bars to the trading day now (2026-12-29), rising on UP and falling on DOWN.
+    const days = Array.from({ length: 30 }, (_, i) => Date.parse("2026-12-29T00:00:00Z") / 1000 - (29 - i) * 86_400);
+    const bars = (rising: boolean) =>
+      days.map((time, i) => {
+        const close = rising ? 100 + i : 200 - i;
+        return { time, open: close, high: close, low: close, close, volume: 0 };
+      });
+    const registry = createIndicatorRegistry();
+    registerCoreIndicators(registry);
+    const read: string[] = [];
+    const indicators = {
+      registry,
+      readHistory: async (symbol: string) => {
+        read.push(symbol);
+        return { candles: bars(symbol === "UP"), asOf: now, stale: false, windowStart: days[10] };
+      },
+    };
+    store.create(
+      ANN,
+      onList(list.id, {
+        conditions: [{ condition: "greater-than", price: 0, target: { kind: "indicator", of: "price", against: { indicator: "sma", params: { length: 5 }, output: "sma" } } }],
+        firing: "once-per-bar",
+      })
+    );
+    prices = { UP: { price: 129, source: "nasdaq", time: null }, DOWN: { price: 171, source: "nasdaq", time: null } };
+    const fired = await checkPriceAlerts({ ...deps(), indicators });
+    expect(read).toEqual(["UP", "DOWN"]);
+    expect(fired.map((n) => n.symbol)).toEqual(["UP"]);
+    expect(fired[0].message).toMatch(/^UP is above its SMA 5 at .* On Watchlist Tech\.$/);
   });
 });

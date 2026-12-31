@@ -8,7 +8,8 @@
 //   PATCH  /api/watchlists/:id         { name?, symbols? } -> { watchlist }; symbols replace the
 //                                         list's, the latest change winning
 //   PUT    /api/watchlists/order       { ids } -> { watchlists }, ids naming each of the User's once
-//   DELETE /api/watchlists/:id         -> 204; 409 for the User's last, which is never deleted
+//   DELETE /api/watchlists/:id         -> 204; 409 for the User's last, which is never deleted.
+//                                         Its Watchlist alerts (#201) are deleted with it
 //
 // A name is 1 to WATCHLIST_NAME_MAX_LENGTH characters, unlike any other of the User's (whatever
 // the case); symbols are upper-cased and kept once each. Anything else answers 400, a name taken
@@ -23,6 +24,7 @@ import {
   type WatchlistRefusal,
   type WatchlistStore,
 } from "../watchlists.js";
+import type { PriceAlertStore } from "../priceAlerts/store.js";
 
 const REFUSALS: Record<WatchlistRefusal, [number, string]> = {
   invalid: [
@@ -46,7 +48,7 @@ function answer(res: Response, result: Watchlist | WatchlistRefusal, status = 20
 /** A path's id as a number, or null when it isn't one. */
 const idOf = (raw: string) => (/^\d{1,15}$/.test(raw) ? Number(raw) : null);
 
-function watchlistsRouter(store: WatchlistStore) {
+function watchlistsRouter(store: WatchlistStore, alerts?: Pick<PriceAlertStore, "watchlistDeleted">) {
   const router = Router();
 
   router.get("/", (req, res) => {
@@ -80,6 +82,7 @@ function watchlistsRouter(store: WatchlistStore) {
     if (id === null) return answer(res, "missing");
     const result = store.remove(currentUser(req).id, id);
     if (result !== "removed") return answer(res, result);
+    alerts?.watchlistDeleted(currentUser(req).id, id);
     res.status(204).end();
   });
 
@@ -88,6 +91,6 @@ function watchlistsRouter(store: WatchlistStore) {
 
 /** Mounts the Watchlists API at /api/watchlists behind the X-Api-Key check. It reads the API's
  * blanket express.json() body, so it is mounted after it; a Watchlist is well under its 100 KB. */
-export function mountWatchlistRoutes(app: Express, store: WatchlistStore): void {
-  app.use("/api/watchlists", requireApiKey, watchlistsRouter(store));
+export function mountWatchlistRoutes(app: Express, store: WatchlistStore, alerts?: Pick<PriceAlertStore, "watchlistDeleted">): void {
+  app.use("/api/watchlists", requireApiKey, watchlistsRouter(store, alerts));
 }

@@ -41,6 +41,14 @@
 // `against` null for the level) and, while it waits on a switched-off Plugin, why (`paused`),
 // else null.
 //
+// A Watchlist alert (#201) names one of the User's Watchlists (`watchlistId`) instead of a
+// `symbol` (400 for both, or neither, or a Watchlist that isn't theirs); its conditions are on
+// the price and on Indicators, never a line Drawing, and name no symbol. It is answered with
+// `watchlist`: the list's id, name and how many symbols it holds now, or null when it is gone.
+// No symbol's list holds it (`?symbol=`), and `allHours` is false: its sessions are its stocks',
+// and any crypto on the list is watched at all hours. A notice of its fire names the symbol
+// that fired.
+//
 // An alert that isn't the shape (priceAlerts/alerts.ts) answers 400, and one more than
 // ALERTS_PER_USER 409; neither changes what is stored. A channel's test sends one message with
 // the values in the body, as Test connection does: a string is an unsaved value, null none, and a
@@ -83,6 +91,8 @@ export interface PriceAlertRoutesDeps {
   allHours: (symbol: string) => boolean;
   /** One of a User's Drawings as kept now, or null: what an alert on a line is on. */
   drawing: (userId: number, id: string) => Drawing | null;
+  /** One of a User's Watchlists, or null: what a Watchlist alert (#201) is on. */
+  watchlist: (userId: number, id: number) => { id: number; name: string; symbols: string[] } | null;
   /** The Indicators an alert on one (#171) may name. */
   indicators: IndicatorRegistry;
   /** For a channel's test message; tests pass a fake. */
@@ -165,7 +175,7 @@ async function testWebhook(body: unknown, deps: Pick<WebhookDeps, "fetch" | "loo
   return result.ok ? { ok: true, message: "Sent a sample to your webhook." } : { ok: false, message: `Couldn't send it: ${result.error}.` };
 }
 
-function priceAlertsRouter({ store, allHours, drawing: drawingOf, indicators, fetch: fetchFn = fetch, webhook: webhookDeps = {}, now = Date.now }: PriceAlertRoutesDeps) {
+function priceAlertsRouter({ store, allHours, drawing: drawingOf, watchlist: watchlistOf, indicators, fetch: fetchFn = fetch, webhook: webhookDeps = {}, now = Date.now }: PriceAlertRoutesDeps) {
   const router = Router();
   /** A condition as the API answers it: on a line, the line now; on an Indicator, its lines' names. */
   const conditionView = (userId: number, symbol: string) => (condition: Condition) => {
@@ -178,11 +188,13 @@ function priceAlertsRouter({ store, allHours, drawing: drawingOf, indicators, fe
     const drawing = alertLineOf(drawingOf(userId, target.drawingId), symbol);
     return { ...condition, line: drawing ? { tool: drawing.tool, level: lineLevelAt(drawing, now()) } : null };
   };
-  const view = (userId: number) => (alert: PriceAlert) => ({
-    ...alert,
-    conditions: alert.conditions.map(conditionView(userId, alert.symbol)),
-    allHours: allHours(alert.symbol),
-  });
+  const view = (userId: number) => (alert: PriceAlert) => {
+    const conditions = alert.conditions.map(conditionView(userId, alert.symbol ?? ""));
+    if (alert.watchlistId === undefined) return { ...alert, conditions, allHours: allHours(alert.symbol ?? "") };
+    const list = watchlistOf(userId, alert.watchlistId);
+    const watchlist = list ? { id: list.id, name: list.name, symbols: list.symbols.length } : null;
+    return { ...alert, conditions, watchlist, allHours: false };
+  };
   /** One condition of the body's alert, its Drawing's level or Indicator's lines resolved. */
   const resolvedCondition = (condition: Condition, symbol: string, userId: number): { condition: Condition } | { error: string } => {
     const { target } = condition;
@@ -207,9 +219,13 @@ function priceAlertsRouter({ store, allHours, drawing: drawingOf, indicators, fe
     const problem = alertInputProblem(alert);
     if (problem) return { error: problem };
     const input = alert as PriceAlertInput;
+    if (input.watchlistId !== undefined && input.watchlistId !== null && !watchlistOf(userId, input.watchlistId)) {
+      return { error: "There's no such Watchlist of yours." };
+    }
     const conditions: Condition[] = [];
     for (const [i, condition] of input.conditions.entries()) {
-      const resolved = resolvedCondition(condition, input.symbol, userId);
+      // A Watchlist alert's conditions are never on a Drawing (alertInputProblem), so they need no symbol.
+      const resolved = resolvedCondition(condition, input.symbol ?? "", userId);
       if ("error" in resolved) return { error: conditionProblemOf(resolved.error, i, input.conditions.length) };
       conditions.push(resolved.condition);
     }

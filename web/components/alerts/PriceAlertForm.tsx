@@ -4,6 +4,7 @@ import { Fragment, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { BAR_INTERVALS, type BarInterval } from "../../lib/chartState";
 import { fetchIndicators } from "../../lib/indicatorsApi";
+import { fetchWatchlists, WATCHLISTS_QUERY_KEY, WATCHLISTS_STALE_MS } from "../../lib/watchlists";
 import {
   ALERT_CONDITION_LABELS,
   ALERT_CONDITIONS,
@@ -82,6 +83,10 @@ const typed = (row: Row): AlertConditionInput =>
  * Any alert can have an expiry (#198): the last New York day it is checked on, none by default.
  * A new one is from today on; the one it was saved with may stay, so an expired alert can be
  * edited and stay expired, or be given a new date and resumed.
+ *
+ * A Watchlist alert (#201) names one of the User's Watchlists, picked here, instead of a symbol:
+ * its conditions are watched on every symbol on the list, each firing on its own. Its stocks
+ * watch the sessions picked here; crypto on the list is watched at all hours.
  */
 export default function PriceAlertForm({
   initial,
@@ -124,6 +129,11 @@ export default function PriceAlertForm({
   // Picked from the registered Indicators (#180) where the chart's lines aren't offered.
   const editsLines = !chartChoices && rows.some((r) => isIndicatorCondition(r.condition));
   const { data: infos } = useQuery({ queryKey: ["indicators"], queryFn: fetchIndicators, enabled: editsLines, staleTime: 30_000 });
+  // A Watchlist alert (#201) picks its list from the User's.
+  const onList = draft.watchlistId !== undefined;
+  const { data: lists } = useQuery({ queryKey: WATCHLISTS_QUERY_KEY, queryFn: fetchWatchlists, enabled: onList, staleTime: WATCHLISTS_STALE_MS });
+  const list = onList ? lists?.find((w) => w.id === draft.watchlistId) : undefined;
+  const subject = onList ? (list ? `Watchlist ${list.name}` : "a Watchlist") : (draft.symbol ?? "");
   const options = useMemo(() => (infos ? indicatorLineOptions(infos) : null), [infos]);
 
   const conditions = rows.map(typed);
@@ -142,7 +152,11 @@ export default function PriceAlertForm({
   const setWebhook = (change: Partial<typeof webhook>) => set({ webhook: { ...webhook, ...change } });
   const webhookTest = useMutation({
     mutationFn: () =>
-      testAlertWebhook({ url: webhook.url.trim(), body: webhook.body }, { symbol: draft.symbol, price: firstPrice ?? 0, interval: draft.interval }),
+      testAlertWebhook(
+        { url: webhook.url.trim(), body: webhook.body },
+        // A Watchlist alert's sample is of the first symbol on its list.
+        { symbol: draft.symbol ?? list?.symbols[0] ?? "AAPL", price: firstPrice ?? 0, interval: draft.interval }
+      ),
   });
   const canTestWebhook = webhook.url.trim() !== "" && webhookUrlProblem(webhook.url) === null && !webhookTest.isPending;
   const toggleSession = (s: (typeof ALERT_SESSIONS)[number], on: boolean) =>
@@ -151,7 +165,7 @@ export default function PriceAlertForm({
   return (
     <form
       className="price-alert-form flex flex-col gap-2 p-2 text-[11px]"
-      aria-label={`${submitLabel} for ${draft.symbol}`}
+      aria-label={`${submitLabel} for ${subject}`}
       onSubmit={(e) => {
         e.preventDefault();
         if (problem || saving) return;
@@ -166,7 +180,22 @@ export default function PriceAlertForm({
         }
       }}
     >
-      <div className="font-bold">{draft.symbol}</div>
+      {onList ? (
+        <label className="flex items-center gap-2">
+          <span className="w-20 dim">Watchlist</span>
+          <select aria-label="Watchlist" value={draft.watchlistId} onChange={(e) => set({ watchlistId: Number(e.target.value) })}>
+            {!list && <option value={draft.watchlistId}>{lists ? "A Watchlist that's gone" : "Loading…"}</option>}
+            {lists?.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.name} ({w.symbols.length})
+              </option>
+            ))}
+          </select>
+          <span className="dim">Fires for each symbol on it</span>
+        </label>
+      ) : (
+        <div className="font-bold">{draft.symbol}</div>
+      )}
       {rows.map((row, i) => {
         const fields = (
           <ConditionFields
@@ -258,7 +287,7 @@ export default function PriceAlertForm({
         <p className="dim">{draft.symbol} is crypto, watched at all hours.</p>
       ) : (
         <fieldset className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <legend className="dim mb-1">Market Sessions it watches</legend>
+          <legend className="dim mb-1">{onList ? "Market Sessions its stocks watch (crypto: all hours)" : "Market Sessions it watches"}</legend>
           {ALERT_SESSIONS.map((s) => (
             <label key={s} className="flex items-center gap-1">
               <input type="checkbox" checked={draft.sessions.includes(s)} onChange={(e) => toggleSession(s, e.target.checked)} />

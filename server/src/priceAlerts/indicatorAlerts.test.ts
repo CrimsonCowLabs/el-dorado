@@ -65,6 +65,7 @@ const readHistory: ReadHistory = async (symbol, window, sessions, warmup) => {
 const deps = (): PriceAlertJobDeps => ({
   store,
   drawing: () => null,
+  watchlist: () => null,
   quotes: async (symbols) => new Map(quote ? symbols.map((s) => [s, quote!]) : []),
   allHours: () => false,
   channels: () => ({}),

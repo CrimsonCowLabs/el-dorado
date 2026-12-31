@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { alertToday, alertWaiting, describeAlert, expiryProblem, isPastExpiry, type PriceAlert } from "../../lib/priceAlerts";
+import { alertSubject, alertToday, alertWaiting, describeAlert, expiryProblem, isPastExpiry, type PriceAlert } from "../../lib/priceAlerts";
 import { useAlertActions } from "./usePriceAlerts";
 
 const STATUS_TEXT: Record<PriceAlert["status"], string> = { active: "Active", paused: "Paused", triggered: "Triggered", expired: "Expired" };
@@ -11,7 +11,7 @@ const STATUS_CLASS: Record<PriceAlert["status"], string> = { active: "up", pause
  * A list of Price Alerts (#165), each with what it watches, whether it is active, paused,
  * triggered or expired (#198), and its buttons: Edit, Pause or Resume (a triggered one is resumed
  * to watch again), and Delete. Resuming one past its expiry asks for a new date, from today on in
- * New York. `showSymbol` names each alert's symbol, for a list of every symbol's. An active
+ * New York. `showSymbol` names each alert's symbol, or its Watchlist (#201), for a list of every symbol's. An active
  * alert on a switched-off Plugin's Indicator (#171) shows as Paused, with why.
  */
 export default function PriceAlertList({
@@ -40,7 +40,7 @@ export default function PriceAlertList({
       <ul className="price-alert-list text-[11px]">
         {alerts.map((alert) => {
           const what = describeAlert(alert);
-          const name = `${alert.symbol} ${what}`;
+          const name = `${alertSubject(alert)} ${what}`;
           // Waiting on a Plugin switched off: paused, though the User didn't pause it.
           const waiting = alert.status === "active" ? alertWaiting(alert) : null;
           const asking = resuming?.id === alert.id ? resuming : null;
@@ -50,7 +50,7 @@ export default function PriceAlertList({
                 {waiting ? "Paused" : STATUS_TEXT[alert.status]}
               </span>
               <span className="flex-1 min-w-0 truncate" title={alert.note ? `${what} · ${alert.note}` : what}>
-                {showSymbol && <b className="mr-1">{alert.symbol}</b>}
+                {showSymbol && <b className="mr-1">{alertSubject(alert)}</b>}
                 <span className="tabular-nums">{what}</span>
                 {waiting && <span className="amber"> · {waiting}</span>}
                 {alert.note && <span className="dim"> · {alert.note}</span>}

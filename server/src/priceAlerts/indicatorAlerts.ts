@@ -173,7 +173,7 @@ export interface IndicatorAlertDeps {
   readHistory: ReadHistory;
 }
 
-type SeriesAlert = Pick<PriceAlertInput, "symbol" | "interval" | "sessions"> & { target: IndicatorTarget };
+type SeriesAlert = Pick<PriceAlertInput, "interval" | "sessions"> & { symbol: string; target: IndicatorTarget };
 
 /**
  * A calculator for one round of checks: every alert's bars and values, each history read and

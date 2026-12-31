@@ -10,8 +10,9 @@
 // so the move never runs twice for a User. The Workspace's saved JSON is left as it was: a
 // server rolled back to before #196 still finds its watchlist there, and the next save drops it.
 //
-// Other server work reads a User's Watchlists through `list` and `symbols`, and every User's
-// symbols through `everySymbol` (the Daily Valuation job's Price Bars).
+// Other server work reads a User's Watchlists through `list`, `get` and `symbols` (a Watchlist
+// alert's symbols, #201, as they are at each check), and every User's symbols through
+// `everySymbol` (the Daily Valuation job's Price Bars).
 import type Database from "better-sqlite3";
 import { USER_ID_COLUMN_DDL } from "./users.js";
 
@@ -37,6 +38,8 @@ export type WatchlistRefusal = "invalid" | "taken" | "missing" | "full" | "last"
 export interface WatchlistStore {
   /** The User's Watchlists in their order, never none: their first is made when they have none. */
   list(userId: number): Watchlist[];
+  /** One of the User's Watchlists by its id, or null when they have none by it. */
+  get(userId: number, id: number): Watchlist | null;
   /** Every symbol on any of the User's Watchlists, each once, in list order. */
   symbols(userId: number): string[];
   /** Every symbol on any User's Watchlist, each once, for the server's own work, never shown to a User. */
@@ -151,6 +154,7 @@ export function openWatchlistStore(db: Database.Database, now: () => number = Da
 
   return {
     list,
+    get,
     symbols: (userId) => unique(list(userId).flatMap((w) => w.symbols)),
     everySymbol: () => unique((everyRow.all() as { symbols: string }[]).flatMap((row) => JSON.parse(row.symbols) as string[])),
     create: db.transaction((userId: number, rawName: string, rawSymbols: unknown = []): Watchlist | WatchlistRefusal => {

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_WATCHLIST_SYMBOLS, openWatchlistStore, type WatchlistStore } from "../watchlists.js";
+import { openPriceAlertStore, type PriceAlertStore } from "../priceAlerts/store.js";
 
 // The Watchlists HTTP API (#196), over real HTTP behind the real requireApiKey. Ann and Bea are
 // two Users of the same server, told apart by the Web Session the web proxy forwards: each sees
@@ -20,6 +21,7 @@ let tmpDir: string;
 let mountWatchlistRoutes: (typeof import("./watchlists.js"))["mountWatchlistRoutes"];
 let sqlite: Database.Database;
 let store: WatchlistStore;
+let alerts: PriceAlertStore;
 let app: express.Express;
 
 const as = (session: string) => ({ "x-api-key": API_KEY, "x-session-id": session });
@@ -44,9 +46,10 @@ afterAll(() => {
 beforeEach(() => {
   sqlite = new Database(":memory:");
   store = openWatchlistStore(sqlite);
+  alerts = openPriceAlertStore(sqlite);
   app = express();
   app.use(express.json());
-  mountWatchlistRoutes(app, store);
+  mountWatchlistRoutes(app, store, alerts);
 });
 
 afterEach(() => sqlite.close());
@@ -127,5 +130,27 @@ describe("the Watchlists API", () => {
     expect((await call("DELETE", `/api/watchlists/${anns.id}`, bea)).status).toBe(404);
     expect((await call("PUT", "/api/watchlists/order", bea, { ids: [anns.id, beas.id] })).status).toBe(400);
     expect(await listed(ann)).toEqual([{ ...anns, symbols: ["NVDA"] }]);
+  });
+
+  it("deletes a Watchlist's alerts with it (#201), and no other's", async () => {
+    const [first] = await listed(ann);
+    const tech = (await call("POST", "/api/watchlists", ann, { name: "Tech", symbols: ["AAPL"] })).body.watchlist;
+    const alert = (watchlistId: number) => ({
+      watchlistId,
+      conditions: [{ condition: "crossing" as const, price: 100 }],
+      firing: "once" as const,
+      interval: "1D" as const,
+      sessions: ["core" as const],
+      note: "",
+      status: "active" as const,
+    });
+    alerts.create(ANN, alert(tech.id));
+    alerts.create(ANN, alert(first.id));
+    alerts.create(BEA, alert(tech.id));
+    expect((await call("DELETE", `/api/watchlists/${tech.id}`, bea)).status).toBe(404);
+    expect(alerts.list(BEA)).toHaveLength(1);
+    expect((await call("DELETE", `/api/watchlists/${tech.id}`, ann)).status).toBe(204);
+    expect(alerts.list(ANN).map((a) => a.watchlistId)).toEqual([first.id]);
+    expect(alerts.list(BEA)).toHaveLength(1);
   });
 });

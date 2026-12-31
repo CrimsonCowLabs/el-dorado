@@ -125,7 +125,7 @@ export default function WatchlistWidget({ widget }: { widget: WidgetInstance }) 
             title={count <= 1 ? "Your last list can't be deleted" : "Delete this list"}
             disabled={count <= 1}
             onClick={() => {
-              if (window.confirm(`Delete the Watchlist "${shown.name}" and its ${watchlist.length} symbols?`)) run(lists.remove(shown.id));
+              if (window.confirm(`Delete the Watchlist "${shown.name}" and its ${watchlist.length} symbols? Any Watchlist alerts on it are deleted too.`)) run(lists.remove(shown.id));
             }}
           >
             Del

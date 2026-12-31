@@ -20,6 +20,13 @@
 // as each condition's own memory beside the alert's last fired bar. An alert kept before then,
 // with one condition's fields on the alert itself, is moved to a list of that one condition, and
 // its state to that condition's, when the store is opened (upgradeConditionLists), once.
+//
+// A Watchlist alert (#201) is kept with no symbol (its `symbol` column empty, so no symbol's list
+// holds it) and its Watchlist's id in its data; its state holds each symbol's memory. A round's
+// check of it is recorded at once (recordWatchlistRound): its state and a notice for each symbol
+// that fired, named by that symbol. It is never triggered as a whole. Deleting its Watchlist
+// deletes it (watchlistDeleted, routes/watchlists.ts), rather than leave an alert on a list no
+// one can see.
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { USER_ID_COLUMN_DDL } from "../users.js";
@@ -93,6 +100,8 @@ export interface PriceAlertStore {
   /** The Drawing has been deleted: its alerts go too, or with `keep` become alerts on the price
    * where the line is at `at` (epoch ms), starting their watch afresh. Answers how many of each. */
   drawingDeleted(userId: number, drawing: Pick<Drawing, "id" | "tool" | "points">, keep: boolean, at: number): { deleted: number; kept: number };
+  /** The Watchlist has been deleted (#201): the User's alerts on it go too. Answers how many. */
+  watchlistDeleted(userId: number, watchlistId: number): number;
   /** Every User's active alerts, but those past their expiry (#198). */
   active(): CheckedAlert[];
   /** Keeps what a check of `revision` saw. Nothing changes when the alert has since been edited
@@ -101,6 +110,10 @@ export interface PriceAlertStore {
   /** Records a fire of `revision`: keeps its state, makes a `once` alert triggered and adds a
    * notice. Null, with nothing changed, when the alert has since been edited, deleted or paused. */
   recordFire(checked: CheckedAlert, state: AlertState, fire: AlertFire, message: string): AlertNotice | null;
+  /** Records a round's check of a Watchlist alert (#201) of `revision`: keeps its state and adds a
+   * notice for each symbol that fired, named by it, in order; the alert stays active. None, with
+   * nothing changed, when the alert has since been edited, deleted or paused. */
+  recordWatchlistRound(checked: CheckedAlert, state: AlertState, fires: ReadonlyArray<{ symbol: string; fire: AlertFire; message: string }>): AlertNotice[];
   /** Keeps how the channels named took a notice, beside how any others did: the webhook's
    * (#197) is recorded when its tries are done, apart from the User's channels. */
   recordDeliveries(userId: number, noticeId: number, deliveries: AlertNotice["deliveries"]): void;
@@ -269,6 +282,7 @@ export function openPriceAlertStore(db: Database.Database, now: () => number = D
      WHERE user_id = ? AND id = ?`
   );
   const del = db.prepare("DELETE FROM price_alerts WHERE user_id = ? AND id = ?");
+  const delWatchlist = db.prepare("DELETE FROM price_alerts WHERE user_id = ? AND json_extract(data, '$.watchlistId') = ?");
   const listDrawing = db.prepare(
     `SELECT ${COLUMNS} FROM price_alerts WHERE user_id = ?
        AND EXISTS (SELECT 1 FROM json_each(data, '$.conditions') WHERE json_extract(value, '$.target.drawingId') = ?) ORDER BY rowid`
@@ -276,6 +290,9 @@ export function openPriceAlertStore(db: Database.Database, now: () => number = D
   const activeAll = db.prepare(`SELECT ${COLUMNS} FROM price_alerts WHERE status = 'active' ORDER BY user_id, rowid`);
   const watch = db.prepare(
     "UPDATE price_alerts SET state = ? WHERE user_id = ? AND id = ? AND revision = ? AND status = 'active'"
+  );
+  const roundFired = db.prepare(
+    "UPDATE price_alerts SET state = ?, last_fired_at = ? WHERE user_id = ? AND id = ? AND revision = ? AND status = 'active'"
   );
   const fireStmt = db.prepare(
     `UPDATE price_alerts SET state = ?, status = ?, last_fired_at = ?, triggered_at = CASE WHEN ? = 'triggered' THEN ? ELSE triggered_at END
@@ -298,6 +315,11 @@ export function openPriceAlertStore(db: Database.Database, now: () => number = D
   const seenAll = db.prepare("UPDATE price_alert_notices SET seen = 1 WHERE user_id = ? AND seen = 0");
 
   const shown = (row: AlertRow) => alertOf(row, now());
+  const addNotice = (userId: number, alertId: string, symbol: string, fire: AlertFire, message: string): AlertNotice => {
+    const when = new Date(fire.at).toISOString();
+    const id = Number(insertNotice.run(userId, alertId, symbol, message, fire.price, fire.source, fire.delayed ? 1 : 0, when).lastInsertRowid);
+    return noticeOf(getNotice.get(userId, id) as NoticeRow);
+  };
   const get = (userId: number, id: string) => {
     const row = getOne.get(userId, id) as AlertRow | undefined;
     return row ? shown(row) : null;
@@ -309,7 +331,7 @@ export function openPriceAlertStore(db: Database.Database, now: () => number = D
 
   const update = (userId: number, id: string, input: PriceAlertInput) => {
     const kept = alertInputOf(input);
-    const changed = replace.run(kept.symbol, kept.status, dataOf(kept), JSON.stringify(NO_ALERT_STATE), iso(), kept.status, userId, id).changes;
+    const changed = replace.run(kept.symbol ?? "", kept.status, dataOf(kept), JSON.stringify(NO_ALERT_STATE), iso(), kept.status, userId, id).changes;
     return changed > 0 ? get(userId, id) : null;
   };
   const rowsOnDrawing = (userId: number, drawingId: string) => listDrawing.all(userId, drawingId) as AlertRow[];
@@ -326,7 +348,7 @@ export function openPriceAlertStore(db: Database.Database, now: () => number = D
       const id = randomUUID();
       const kept = alertInputOf(input);
       const when = iso();
-      insert.run(userId, id, kept.symbol, kept.status, dataOf(kept), JSON.stringify(NO_ALERT_STATE), when, when);
+      insert.run(userId, id, kept.symbol ?? "", kept.status, dataOf(kept), JSON.stringify(NO_ALERT_STATE), when, when);
       return get(userId, id);
     }),
     update,
@@ -357,6 +379,9 @@ export function openPriceAlertStore(db: Database.Database, now: () => number = D
       }
       return { deleted, kept };
     }),
+    watchlistDeleted(userId, watchlistId) {
+      return delWatchlist.run(userId, watchlistId).changes;
+    },
     active() {
       const at = now();
       return (activeAll.all() as AlertRow[])
@@ -377,12 +402,21 @@ export function openPriceAlertStore(db: Database.Database, now: () => number = D
       const when = new Date(fire.at).toISOString();
       const changed = fireStmt.run(JSON.stringify(state), status, when, status, when, userId, alert.id, revision).changes;
       if (changed === 0) return null;
-      const id = Number(
-        insertNotice.run(userId, alert.id, alert.symbol, message, fire.price, fire.source, fire.delayed ? 1 : 0, when).lastInsertRowid
-      );
+      const notice = addNotice(userId, alert.id, alert.symbol ?? "", fire, message);
       trimNotices.run(userId, userId);
-      return noticeOf(getNotice.get(userId, id) as NoticeRow);
+      return notice;
     }),
+    recordWatchlistRound: db.transaction(
+      (checked: CheckedAlert, state: AlertState, fires: ReadonlyArray<{ symbol: string; fire: AlertFire; message: string }>): AlertNotice[] => {
+        const { userId, alert, revision } = checked;
+        const lastFired = fires.length > 0 ? new Date(Math.max(...fires.map((f) => f.fire.at))).toISOString() : alert.lastFiredAt;
+        if (roundFired.run(JSON.stringify(state), lastFired, userId, alert.id, revision).changes === 0) return [];
+        const notices = fires.map(({ symbol, fire, message }) => addNotice(userId, alert.id, symbol, fire, message));
+        if (notices.length > 0) trimNotices.run(userId, userId);
+        // A round with more fires than the list keeps answers only those still kept.
+        return notices.filter((n) => getNotice.get(userId, n.id) !== undefined);
+      }
+    ),
     recordDeliveries(userId, noticeId, deliveries) {
       setDeliveries.run(JSON.stringify(deliveries), userId, noticeId);
     },
