@@ -397,6 +397,15 @@ describe("bar replay", () => {
     expect(fake.state.range).toEqual({ from: -0.5, to: last });
   });
 
+  it("saves a Bar Interval picked at the replay's last bar as the span of times in view, not as following the newest bar (#184)", async () => {
+    show({});
+    await loaded();
+    await replayFrom(39);
+    fireEvent.click(screen.getByRole("button", { name: "1h" }));
+    // The replay's last bar isn't the live chart's newest: leaving the replay, or a reload, shows that span.
+    expect(savedState()).toMatchObject({ interval: "1h", view: { range: { from: aapl[0].time, to: aapl[39].time } } });
+  });
+
   it("takes no live ticks, and leaving it restores the live chart, its view and its ticks", async () => {
     const view = show({ window: "1D", interval: "5m" });
     await loaded();

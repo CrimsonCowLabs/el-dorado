@@ -110,9 +110,8 @@ export function viewOf(range: LogicalRange, times: readonly number[]): ChartView
  * since the new interval's bars are others. */
 export function spanOf(range: LogicalRange, times: readonly number[]): ChartView | null {
   if (times.length === 0) return null;
-  const at = (i: number) => times[Math.min(times.length - 1, Math.max(0, Math.round(i)))];
-  const from = at(range.from);
-  const to = at(range.to);
+  const from = barTimeAt(range.from, times);
+  const to = barTimeAt(range.to, times);
   return from < to ? { range: { from, to } } : null;
 }
 
@@ -122,27 +121,37 @@ export function spanOf(range: LogicalRange, times: readonly number[]): ChartView
 export function pickedViewOf(range: LogicalRange, times: readonly number[]): ChartView | null {
   if (times.length === 0) return null;
   if (!atLatest(range, times.length)) return spanOf(range, times);
-  return { latest: { from: times[Math.min(times.length - 1, Math.max(0, Math.round(range.from)))] } };
+  return { latest: { from: barTimeAt(range.from, times) } };
+}
+
+/** The time of the bar nearest a logical index, clamped to the drawn bars (at least one). */
+function barTimeAt(index: number, times: readonly number[]): number {
+  return times[Math.min(times.length - 1, Math.max(0, Math.round(index)))];
 }
 
 /** The fewest bars a restored view shows: a span kept from a shorter Bar Interval (a day of
  * 5m bars, picked over to 1D) would otherwise show one bar across the whole chart. */
 export const MIN_VISIBLE_BARS = 10;
 
-/** The visible span for a saved view over the drawn bars, at least MIN_VISIBLE_BARS wide. A
- * span reaching further back than they do starts at the first of them, until older ones
- * load (needsOlderFor). */
+/** The visible span for a saved view over the drawn bars, at least MIN_VISIBLE_BARS wide: its
+ * span of times, its count of the newest bars, or from its time to the newest bar. One reaching
+ * further back than they do starts at the first of them, until older ones load (needsOlderFor). */
 export function rangeOf(view: ChartView, times: readonly number[]): LogicalRange | null {
   if (times.length === 0) return null;
   const newest = times.length - 1 + 0.5;
-  const from = startOf(view);
-  if (from === null) {
-    const bars = "latest" in view && "bars" in view.latest ? view.latest.bars : 0;
-    return { from: newest - Math.max(MIN_VISIBLE_BARS, bars), to: newest };
+  // From the first bar at or after `from`, to `to`.
+  const startingAt = (from: number, to: (first: number) => number): LogicalRange => {
+    const first = Math.min(lowerBound(times, from), times.length - 1);
+    const end = to(first);
+    return { from: Math.min(first - 0.5, end - MIN_VISIBLE_BARS), to: end };
+  };
+  if ("range" in view) {
+    const { from, to } = view.range;
+    return startingAt(from, (first) => Math.max(first, lowerBound(times, to + 1) - 1) + 0.5);
   }
-  const first = Math.min(lowerBound(times, from), times.length - 1);
-  const to = "range" in view ? Math.max(first, lowerBound(times, view.range.to + 1) - 1) + 0.5 : newest;
-  return { from: Math.min(first - 0.5, to - MIN_VISIBLE_BARS), to };
+  const latest = view.latest;
+  if ("from" in latest) return startingAt(latest.from, () => newest);
+  return { from: newest - Math.max(MIN_VISIBLE_BARS, latest.bars), to: newest };
 }
 
 /** The bar time a saved view starts at: null for one following the newest bar by a count of bars. */

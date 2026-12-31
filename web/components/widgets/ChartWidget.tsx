@@ -45,6 +45,7 @@ import {
   type ShownIndicator,
 } from "../../lib/chartIndicators";
 import {
+  atLatest,
   carriedRange,
   chartBars,
   nearFirstBar,
@@ -527,6 +528,11 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // change. It stays until the bars it needs are loaded (or history runs out), or the User
   // moves the chart.
   const pendingViewRef = useRef<ChartView | null>(state.view);
+  // The pending view is a Bar Interval's pick that reached the last bar, so it leaves room past
+  // it for the values an Indicator draws ahead (#177), as the span picked from did. Needed only for
+  // a pick during a replay, kept as a span of times: a view following the newest bar leaves the
+  // room anyway (#183), and a pick outside a replay is kept as one (#184).
+  const pendingRoomRef = useRef(false);
   // The view in place is the code's, ending at the last bar and leaving room past it for the
   // values ahead (#177): its left edge, kept as they arrive or change. Null once the User, a
   // Link Group or a replay moves it, or for a saved view stopping short of the newest bar.
@@ -574,6 +580,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     if (widget.state === ownStateRef.current) return;
     ownStateRef.current = widget.state;
     pendingViewRef.current = stateRef.current.view;
+    pendingRoomRef.current = false;
     userMovedRef.current = stateRef.current.view !== null;
     setPresetNonce((n) => n + 1);
   }, [widget.state]);
@@ -892,6 +899,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       if (!r || !userDrivingRef.current) return;
       userMovedRef.current = true;
       pendingViewRef.current = null;
+      pendingRoomRef.current = false;
       roomViewRef.current = null;
       // A marker's details stay with the marker, which the User just moved.
       setOverlayTip(null);
@@ -1024,6 +1032,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       if (!chart || !target) return;
       userMovedRef.current = true;
       userDrivingRef.current = false;
+      pendingRoomRef.current = false;
       roomViewRef.current = null;
       setOverlayTip(null);
       chart.timeScale().setVisibleLogicalRange(target);
@@ -1113,11 +1122,12 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       target = rangeOf(pending, times);
       // A view following the newest bar is shown with the room, as when it was saved (#183): a
       // saved one, or a Bar Interval's pick that reached the last bar (#184).
-      leavesRoom = "latest" in pending;
+      leavesRoom = pendingRoomRef.current || "latest" in pending;
       if (needsOlderFor(pending, times) && !older.exhausted) {
         loadOlderRef.current();
       } else {
         pendingViewRef.current = null;
+        pendingRoomRef.current = false;
         // Saved as it ended up: a span reaching the newest bar follows it from now on.
         saveViewSoon();
       }
@@ -1311,6 +1321,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       // The quote held now is merged at once, though it may not move again for a while.
       setLiveTickNonce((n) => n + 1);
       pendingViewRef.current = stateRef.current.view;
+      pendingRoomRef.current = false;
       userMovedRef.current = stateRef.current.view !== null;
       setPresetNonce((n) => n + 1);
     }
@@ -1360,6 +1371,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const choosePreset = (w: (typeof CHART_WINDOWS)[number]) => {
     userMovedRef.current = false;
     pendingViewRef.current = null;
+    pendingRoomRef.current = false;
     setPresetNonce((n) => n + 1);
     // A preset's Bar Interval is the group's too, while its charts share one (#167).
     if (group && sync?.interval) setLinkInterval(group, WINDOW_INTERVAL[w]);
@@ -1371,12 +1383,16 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     if (interval === current.interval) return;
     if (!fromGroup && group && sync?.interval) setLinkInterval(group, interval);
     // Keep what is in view, as bar times since the new interval's bars are others. One reaching
-    // the last bar follows it, saved so at once (#184), and leaves room past it again over the new
-    // interval's bars (#177).
+    // the last bar follows it, saved so at once (#184). During a replay it is kept as a span of
+    // times: its last bar is the replay's, and nothing is saved until it ends.
     const r = chartRef.current?.timeScale().getVisibleLogicalRange();
-    const view: ChartView | null = r ? pickedViewOf(r, drawnTimesRef.current) : null;
+    const times = drawnTimesRef.current;
+    const keep = replayRef.current.mode === "replaying" ? spanOf : pickedViewOf;
+    const view: ChartView | null = r ? keep(r, times) : null;
     const next = pickInterval(current, interval, view);
     pendingViewRef.current = next.view;
+    // One reaching the last bar leaves room past it again, over the new interval's bars (#177).
+    pendingRoomRef.current = !!r && atLatest(r, times.length);
     userMovedRef.current = next.view !== null;
     if (next.view === null) setPresetNonce((n) => n + 1);
     save(next);
