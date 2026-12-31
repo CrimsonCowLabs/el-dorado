@@ -561,6 +561,21 @@
 .chart-widget .chart-legend-levels .chart-legend-note {
   color: var(--cw-muted);
 }
+/* A levels Overlay's histogram (#194): its title, then a square swatch per series (calls, puts). */
+.chart-widget .chart-legend-histogram {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.chart-widget .chart-legend-histogram > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.chart-widget .chart-legend-histogram .chart-legend-swatch {
+  width: 8px;
+  height: 8px;
+}
 
 /* A Chart Overlay marker's events (#164), over the marker. */
 .chart-widget .chart-overlay-tip {

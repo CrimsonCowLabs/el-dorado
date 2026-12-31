@@ -106,6 +106,7 @@ describe("GET /api/chart-overlays", () => {
           { id: "call-wall", name: "Call wall" },
           { id: "put-wall", name: "Put wall" },
           { id: "gamma-flip", name: "Zero-gamma flip" },
+          { id: "open-interest", name: "Open interest" },
         ],
         choiceName: "Expiry",
       },
@@ -126,6 +127,20 @@ describe("GET /api/chart-overlays/:key/levels (#192)", () => {
     expect(body).toEqual({
       lines: [{ part: "max-pain", price: 100, title: "Max pain 100", color: "#e040fb" }],
       bands: [{ part: "implied-move", halfWidth: expect.closeTo(7.1, 6), title: "Implied move ±7.10 (100 straddle)" }],
+      histograms: [
+        {
+          part: "open-interest",
+          title: "Open interest 2099-01-16",
+          series: [
+            { name: "Calls", color: "#ffb020" },
+            { name: "Puts", color: "#9da3ab" },
+          ],
+          rows: [
+            { price: 100, values: [10, 40] },
+            { price: 110, values: [50, 5] },
+          ],
+        },
+      ],
       choices: ["2099-01-16", "2099-02-20"],
       choice: "2099-01-16",
       source: "plugin:tastytrade",

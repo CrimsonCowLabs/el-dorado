@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { BUY_COLOR, optionsLevels, registerCoreChartOverlays, SELL_COLOR, newYorkDay, type CoreOverlaySources, type OptionChain } from "./builtins.js";
+import { BUY_COLOR, CALL_OPEN_INTEREST_COLOR, optionsLevels, PUT_OPEN_INTEREST_COLOR, registerCoreChartOverlays, SELL_COLOR, newYorkDay, type CoreOverlaySources, type OptionChain } from "./builtins.js";
 import { createChartOverlayRegistry, overlayEvents, overlayLevels } from "./registry.js";
 
 // #164: the core's Chart Overlays, from data the Free Core already fetches, given here as fakes.
@@ -201,12 +201,34 @@ describe("Options Levels (#192)", () => {
         { part: "gamma-flip", price: expect.closeTo(103.3333, 4), title: "Zero-gamma flip 103.33", color: "#ffd54f" },
       ],
       bands: [{ part: "implied-move", halfWidth: 5, title: "Implied move ±5.00 (100 straddle)" }],
+      histograms: [
+        {
+          part: "open-interest",
+          title: "Open interest 2027-01-08",
+          series: [
+            { name: "Calls", color: CALL_OPEN_INTEREST_COLOR },
+            { name: "Puts", color: PUT_OPEN_INTEREST_COLOR },
+          ],
+          rows: [
+            { price: 100, values: [100, 400] },
+            { price: 105, values: [300, 50] },
+          ],
+        },
+      ],
       notes: [],
     });
     expect(optionChain.mock.calls).toEqual([
       ["AAPL", undefined],
       ["AAPL", "2027-01-15"],
     ]);
+  });
+
+  it("draws open interest at the 1,000 strikes nearest the underlying price at most", async () => {
+    const calls = Array.from({ length: 1200 }, (_, i) => ({ strike: i + 1, openInterest: 1 }));
+    const levels = await optionsLevels(sources({ optionChain: byExpiry({ underlyingPrice: 900, calls, puts: [] }) }), "AAPL", undefined, NOW);
+    const rows = levels.histograms?.[0].rows ?? [];
+    expect(rows).toHaveLength(1000);
+    expect([rows[0].price, rows[999].price]).toEqual([201, 1200]);
   });
 
   it("asks for the expiry picked, and for the nearest once it has passed", async () => {
@@ -227,8 +249,10 @@ describe("Options Levels (#192)", () => {
     const levels = await optionsLevels(sources({ optionChain: byExpiry({ calls: bare(c.calls), puts: bare(c.puts) }) }), "AAPL", undefined, NOW);
     expect(levels.lines).toEqual([]);
     expect(levels.bands).toEqual([]);
+    expect(levels.histograms).toEqual([]);
     expect(levels.notes).toEqual([
       { part: "max-pain", text: "Max pain unavailable: the 2027-01-08 chain has no open interest." },
+      { part: "open-interest", text: "Open interest unavailable: the 2027-01-08 chain gives none." },
       { part: "implied-move", text: "Implied move unavailable: no 2027-01-08 strike has a bid and an ask on both its call and its put." },
       {
         part: ["call-wall", "put-wall", "gamma-flip"],
@@ -237,11 +261,18 @@ describe("Options Levels (#192)", () => {
     ]);
   });
 
-  it("says how many contracts' open interest max pain and gamma exposure didn't know", async () => {
+  it("says how many contracts' open interest max pain, the histogram and gamma exposure didn't know", async () => {
     const c = chain();
     const some = byExpiry({ calls: [{ ...c.calls[0], openInterest: null }, c.calls[1]] });
-    expect((await optionsLevels(sources({ optionChain: some }), "AAPL", undefined, NOW)).notes).toEqual([
+    const levels = await optionsLevels(sources({ optionChain: some }), "AAPL", undefined, NOW);
+    // The 100 call's open interest isn't known: no bar for it, never a guess.
+    expect(levels.histograms?.[0].rows).toEqual([
+      { price: 100, values: [null, 400] },
+      { price: 105, values: [300, 50] },
+    ]);
+    expect(levels.notes).toEqual([
       { part: "max-pain", text: "Max pain counts the 1 contract whose open interest isn't known as none open." },
+      { part: "open-interest", text: "Open interest isn't known for 1 contract of the 2027-01-08 chain; it has no bar." },
       { part: ["call-wall", "put-wall", "gamma-flip"], text: "Gamma exposure counts 2 contracts whose open interest isn't known as none open." },
     ]);
   });
@@ -311,7 +342,7 @@ describe("Options Levels (#192)", () => {
   it("says so for a symbol with no options", async () => {
     const none = chain({ expirationDates: [], selectedDate: null, calls: [], puts: [] });
     const levels = await optionsLevels(sources({ optionChain: async () => none }), "BRK.A", undefined, NOW);
-    expect(levels).toMatchObject({ lines: [], bands: [], choices: [], notes: [{ text: "No options are listed for BRK.A." }] });
+    expect(levels).toMatchObject({ lines: [], bands: [], histograms: [], choices: [], notes: [{ text: "No options are listed for BRK.A." }] });
     expect(levels.choice).toBeUndefined();
   });
 
@@ -325,7 +356,7 @@ describe("Options Levels (#192)", () => {
   it("passes the registry's check", async () => {
     const { registry } = core(sources({ optionChain: byExpiry({ source: "plugin:tastytrade", delayed: false }) }));
     const checked = await overlayLevels(registry.get("options-levels")!.definition, { symbol: "AAPL", choice: "2099-01-08" });
-    expect(checked).toMatchObject({ source: "plugin:tastytrade", delayed: false, bands: [{ part: "implied-move" }] });
+    expect(checked).toMatchObject({ source: "plugin:tastytrade", delayed: false, bands: [{ part: "implied-move" }], histograms: [{ part: "open-interest" }] });
     expect(checked.lines.map((l) => l.part)).toEqual(["max-pain", "call-wall", "put-wall", "gamma-flip"]);
   });
 });

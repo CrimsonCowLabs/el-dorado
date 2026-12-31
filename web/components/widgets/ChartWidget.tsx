@@ -1896,8 +1896,9 @@ function combineLevelResults(results: Array<{ data?: ChartOverlayLevels; error: 
 
 /**
  * A levels Overlay's row in the legend (#192): its name and the value it was worked out at (the
- * expiry), each part it drew, the source it came from with DELAYED or REAL-TIME as the Options
- * widget labels a chain, and why a part has nothing to draw.
+ * expiry), each part it drew (a histogram with a swatch per series, #194), the source it came
+ * from with DELAYED or REAL-TIME as the Options widget labels a chain, and why a part has nothing
+ * to draw.
  */
 function LevelsLegendRow({ name, color, answer, shown }: { name: string; color: string; answer: ChartOverlayLevels; shown: OverlayDrawnLevels }) {
   const parts = [...shown.lines, ...shown.bands];
@@ -1910,6 +1911,17 @@ function LevelsLegendRow({ name, color, answer, shown }: { name: string; color: 
         <b key={i} style={{ color: l.color }}>
           {l.title}
         </b>
+      ))}
+      {shown.histograms.map((h, i) => (
+        <span key={`histogram-${i}`} className="chart-legend-histogram">
+          <b>{h.title}</b>
+          {h.series.map((s) => (
+            <span key={s.name}>
+              <span className="chart-legend-swatch" style={{ background: s.color }} />
+              {s.name}
+            </span>
+          ))}
+        </span>
       ))}
       {shown.notes.map((note, i) => (
         <span key={`note-${i}`} className="chart-legend-note">

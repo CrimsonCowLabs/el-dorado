@@ -7,11 +7,12 @@
 // Options Levels (#192, ADR-0029) are the core's too: max pain and the implied move for one expiry,
 // worked out (optionsLevels/levels.ts) from the option chain the Market Data Source order serves,
 // drawn as levels rather than events, and the call wall, put wall and zero-gamma flip of the gamma
-// exposure summed over the expiries within 45 days (optionsLevels/gamma.ts, #193).
-import type { ChartOverlayDefinition, ChartOverlayEvent, ChartOverlayLevels, ChartOverlayNote } from "@crimsoncowlabs/el-dorado-plugin-api";
+// exposure summed over the expiries within 45 days (optionsLevels/gamma.ts, #193), and the
+// picked expiry's open interest by strike as a histogram on the chart's right edge (#194).
+import type { ChartOverlayDefinition, ChartOverlayEvent, ChartOverlayHistogram, ChartOverlayLevels, ChartOverlayNote } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { gammaExposure, type GammaChain, type GammaRow } from "../optionsLevels/gamma.js";
-import { impliedMove, maxPain } from "../optionsLevels/levels.js";
-import { defineChartOverlay, type ChartOverlayRegistry } from "./registry.js";
+import { impliedMove, maxPain, openInterestByStrike } from "../optionsLevels/levels.js";
+import { defineChartOverlay, MAX_OVERLAY_HISTOGRAM_ROWS, type ChartOverlayRegistry } from "./registry.js";
 
 /** One reported quarter, as nasdaq.ts's earningsSurprise answers it. */
 export type EarningsReport = {
@@ -214,10 +215,14 @@ export const OPTIONS_LEVELS_PARTS = [
   { id: "call-wall", name: "Call wall" },
   { id: "put-wall", name: "Put wall" },
   { id: "gamma-flip", name: "Zero-gamma flip" },
+  { id: "open-interest", name: "Open interest" },
 ] as const;
 export const OPTIONS_LEVELS_COLOR = "#26c6da";
 export const MAX_PAIN_COLOR = "#e040fb";
 export const GAMMA_FLIP_COLOR = "#ffd54f";
+/** The open interest histogram's calls and puts (#194), in DESIGN.md's amber and steel, as the Volume Profile's rows are. */
+export const CALL_OPEN_INTEREST_COLOR = "#ffb020";
+export const PUT_OPEN_INTEREST_COLOR = "#9da3ab";
 /** Gamma exposure is summed over every expiry this many days ahead (ADR-0029). */
 export const GAMMA_EXPOSURE_DAYS = 45;
 /**
@@ -228,7 +233,7 @@ export const GAMMA_EXPOSURE_DAYS = 45;
 export const GAMMA_EXPOSURE_MAX_EXPIRIES = 12;
 /** How many of those chains are asked for at once. */
 const GAMMA_CHAIN_CONCURRENCY = 4;
-const GAMMA_PARTS: string[] = OPTIONS_LEVELS_PARTS.filter((p) => p.id !== "max-pain" && p.id !== "implied-move").map((p) => p.id);
+const GAMMA_PARTS: string[] = ["call-wall", "put-wall", "gamma-flip"] satisfies Array<(typeof OPTIONS_LEVELS_PARTS)[number]["id"]>;
 
 const price = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 /** Dollars per 1% move, short: $1.2B, $350M, $12K. */
@@ -330,9 +335,18 @@ async function gammaLevels(
   return { lines, notes, delayed };
 }
 
+/** At most the MAX_OVERLAY_HISTOGRAM_ROWS strikes nearest the underlying price (the lowest without one), in order. */
+function nearestStrikes<T extends { strike: number }>(strikes: readonly T[], spot: number | null): T[] {
+  if (strikes.length <= MAX_OVERLAY_HISTOGRAM_ROWS) return [...strikes];
+  const from = typeof spot === "number" && Number.isFinite(spot) ? spot : -Infinity;
+  const kept = new Set([...strikes].sort((a, b) => Math.abs(a.strike - from) - Math.abs(b.strike - from)).slice(0, MAX_OVERLAY_HISTOGRAM_ROWS));
+  return strikes.filter((s) => kept.has(s));
+}
+
 /**
- * The Options Levels for one expiry, the picked one or the nearest: max pain as a line, and the
- * implied move (the at-the-money straddle's mid) as a band about the last close. An expiry that
+ * The Options Levels for one expiry, the picked one or the nearest: max pain as a line, the
+ * implied move (the at-the-money straddle's mid) as a band about the last close, and open interest
+ * by strike, calls and puts apart, as a histogram on the right edge (#194). An expiry that
  * has passed is dropped, so the nearest is answered rather than another source's stale chain. With
  * them, whatever the expiry picked, the call wall, put wall and zero-gamma flip of the gamma
  * exposure over the expiries within GAMMA_EXPOSURE_DAYS (gammaLevels). A level that can't be worked out from
@@ -344,7 +358,7 @@ export async function optionsLevels(sources: CoreOverlaySources, symbol: string,
   const chain = await sources.optionChain(symbol, expiry);
   const fromChain = { source: chain.source, delayed: chain.delayed, choices: chain.expirationDates };
   if (chain.selectedDate === null || (chain.calls.length === 0 && chain.puts.length === 0)) {
-    return { ...fromChain, lines: [], bands: [], notes: [{ text: `No options are listed for ${symbol}.` }] };
+    return { ...fromChain, lines: [], bands: [], histograms: [], notes: [{ text: `No options are listed for ${symbol}.` }] };
   }
   const served = chain.selectedDate;
   const notes: ChartOverlayNote[] = [];
@@ -354,6 +368,26 @@ export async function optionsLevels(sources: CoreOverlaySources, symbol: string,
   else if (unknownOpenInterest > 0) {
     notes.push({ part: "max-pain", text: `Max pain counts ${unknownOpenInterest === 1 ? "the 1 contract" : `the ${unknownOpenInterest} contracts`} whose open interest isn't known as none open.` });
   }
+  const openInterest = openInterestByStrike(chain);
+  if (openInterest.strikes.length === 0) notes.push({ part: "open-interest", text: `Open interest unavailable: the ${served} chain gives none.` });
+  else if (openInterest.unknown > 0) {
+    const one = openInterest.unknown === 1;
+    notes.push({ part: "open-interest", text: `Open interest isn't known for ${plural(openInterest.unknown, "contract", "contracts")} of the ${served} chain; ${one ? "it has" : "they have"} no bar.` });
+  }
+  const histograms: ChartOverlayHistogram[] =
+    openInterest.strikes.length === 0
+      ? []
+      : [
+          {
+            part: "open-interest",
+            title: `Open interest ${served}`,
+            series: [
+              { name: "Calls", color: CALL_OPEN_INTEREST_COLOR },
+              { name: "Puts", color: PUT_OPEN_INTEREST_COLOR },
+            ],
+            rows: nearestStrikes(openInterest.strikes, chain.underlyingPrice).map((s) => ({ price: s.strike, values: [s.calls, s.puts] })),
+          },
+        ];
   const move = impliedMove(chain);
   if (!move) notes.push({ part: "implied-move", text: `Implied move unavailable: no ${served} strike has a bid and an ask on both its call and its put.` });
   // Gamma exposure failing (a source that throws) leaves out its parts, not max pain and the implied move.
@@ -369,6 +403,7 @@ export async function optionsLevels(sources: CoreOverlaySources, symbol: string,
     choice: served,
     lines: [...(pain ? [{ part: "max-pain", price: pain.strike, title: `Max pain ${price(pain.strike)}`, color: MAX_PAIN_COLOR }] : []), ...gamma.lines],
     bands: move ? [{ part: "implied-move", halfWidth: move.move, title: `Implied move ±${move.move.toFixed(2)} (${price(move.strike)} straddle)` }] : [],
+    histograms,
     notes,
   };
 }
@@ -403,7 +438,7 @@ export function registerCoreChartOverlays(registry: ChartOverlayRegistry, source
     {
       id: "options-levels",
       name: "Options Levels",
-      description: `Max pain and the implied move for one expiry, and the gamma exposure's call wall, put wall and zero-gamma flip over the expiries within ${GAMMA_EXPOSURE_DAYS} days, from the symbol's option chains.`,
+      description: `Max pain, the implied move and open interest by strike for one expiry, and the gamma exposure's call wall, put wall and zero-gamma flip over the expiries within ${GAMMA_EXPOSURE_DAYS} days, from the symbol's option chains.`,
       label: "OL",
       color: OPTIONS_LEVELS_COLOR,
       parts: OPTIONS_LEVELS_PARTS,

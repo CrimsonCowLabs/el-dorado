@@ -26,6 +26,10 @@ export const MAX_OVERLAY_DETAILS = 10;
 export const MAX_OVERLAY_PARTS = 20;
 export const MAX_OVERLAY_LINES = 100;
 export const MAX_OVERLAY_BANDS = 20;
+/** The most histograms one answer may have (#194), the most series each, and the most rows. */
+export const MAX_OVERLAY_HISTOGRAMS = 5;
+export const MAX_OVERLAY_HISTOGRAM_SERIES = 4;
+export const MAX_OVERLAY_HISTOGRAM_ROWS = 1000;
 export const MAX_OVERLAY_CHOICES = 200;
 export const MAX_OVERLAY_NOTES = 10;
 
@@ -149,6 +153,7 @@ export async function overlayEvents(definition: ChartOverlayDefinition, request:
 export type CheckedOverlayLevels = {
   lines: Array<{ part: string; price: number; title: string; color?: string }>;
   bands: Array<{ part: string; halfWidth: number; title: string; color?: string }>;
+  histograms: Array<{ part: string; title: string; series: Array<{ name: string; color: string }>; rows: Array<{ price: number; values: Array<number | null> }> }>;
   choices: string[];
   choice?: string;
   source?: string;
@@ -164,7 +169,7 @@ const listOf = (v: unknown, what: string, max: number): unknown[] => {
 };
 
 /**
- * One Chart Overlay's levels for a symbol, its answer checked: each line and band of a part the
+ * One Chart Overlay's levels for a symbol, its answer checked: each line, band and histogram of a part the
  * Overlay declared, at a finite price (a band's half-width positive), with a title. Anything else
  * throws, saying what was wrong, as does a throw.
  */
@@ -179,7 +184,7 @@ export async function overlayLevels(definition: ChartOverlayDefinition, request:
   if (!isObject(answer)) throw new Error("its levels must answer { lines, bands }");
   const parts = new Set((definition.parts ?? []).map((p) => p.id));
   const partOf = (v: unknown) => {
-    if (typeof v !== "string" || !parts.has(v)) throw new Error(`each line, band and note must name one of its parts (got ${JSON.stringify(v)})`);
+    if (typeof v !== "string" || !parts.has(v)) throw new Error(`each line, band, histogram and note must name one of its parts (got ${JSON.stringify(v)})`);
     return v;
   };
   const colorOf = (v: unknown) => {
@@ -188,7 +193,7 @@ export async function overlayLevels(definition: ChartOverlayDefinition, request:
     return { color: v.toLowerCase() };
   };
   const titleOf = (v: unknown) => {
-    if (!text(v)) throw new Error("each line and band needs a title");
+    if (!text(v)) throw new Error("each line, band and histogram needs a title");
     return cut(v);
   };
   if (answer.lines === undefined) throw new Error("its levels must answer a list of lines");
@@ -201,6 +206,37 @@ export async function overlayLevels(definition: ChartOverlayDefinition, request:
       throw new Error("each band needs a positive halfWidth");
     }
     return { part: partOf(raw.part), halfWidth: raw.halfWidth, title: titleOf(raw.title), ...colorOf(raw.color) };
+  });
+  // A histogram's rows each have a value per series, zero or more or null where it isn't known (#194).
+  const histograms = listOf(answer.histograms, "histograms", MAX_OVERLAY_HISTOGRAMS).map((raw) => {
+    if (!isObject(raw)) throw new Error("its histograms must each be { part, title, series, rows }");
+    const part = partOf(raw.part);
+    const title = titleOf(raw.title);
+    if (!Array.isArray(raw.series) || raw.series.length === 0 || raw.series.length > MAX_OVERLAY_HISTOGRAM_SERIES) {
+      throw new Error(`a histogram needs 1 to ${MAX_OVERLAY_HISTOGRAM_SERIES} series`);
+    }
+    const series = raw.series.map((s: unknown) => {
+      if (!isObject(s) || !text(s.name) || typeof s.color !== "string" || !COLOR.test(s.color)) {
+        throw new Error("a histogram's series must each be { name, color }, the color #rrggbb");
+      }
+      return { name: cut(s.name), color: s.color.toLowerCase() };
+    });
+    const prices = new Set<number>();
+    const rows = listOf(raw.rows, "rows", MAX_OVERLAY_HISTOGRAM_ROWS).map((r) => {
+      if (!isObject(r) || typeof r.price !== "number" || !Number.isFinite(r.price) || !Array.isArray(r.values)) {
+        throw new Error("a histogram's rows must each be { price, values }");
+      }
+      if (r.values.length !== series.length) throw new Error("a histogram's rows must each have a value per series");
+      const values = r.values.map((v: unknown) => {
+        if (v === null) return null;
+        if (typeof v !== "number" || !Number.isFinite(v) || v < 0) throw new Error("a histogram's values must be zero or more, or null where not known");
+        return v;
+      });
+      if (prices.has(r.price)) throw new Error("a histogram's rows must each have their own price");
+      prices.add(r.price);
+      return { price: r.price, values };
+    });
+    return { part, title, series, rows };
   });
   const choices = listOf(answer.choices, "choices", MAX_OVERLAY_CHOICES).map((c) => {
     if (!text(c)) throw new Error("its choices must be text");
@@ -223,6 +259,7 @@ export async function overlayLevels(definition: ChartOverlayDefinition, request:
   return {
     lines,
     bands,
+    histograms,
     choices,
     ...(typeof choice === "string" && { choice: cut(choice) }),
     ...(typeof source === "string" && { source: cut(source) }),

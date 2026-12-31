@@ -5,7 +5,7 @@
 // Missing data is never guessed. A contract whose open interest isn't known counts as none open
 // for max pain, and max pain is unavailable (null) when no contract has any. A side with no bid or
 // no ask has no mid, and the implied move is taken only at a strike where both the call and the
-// put have one.
+// put have one. Open interest by strike (#194) leaves a side null where it isn't known.
 
 /** One contract, as much of a chain row as these need. */
 export type LevelsRow = {
@@ -74,4 +74,29 @@ export function impliedMove(chain: LevelsChain): { strike: number; callMid: numb
   let best: (typeof pairs)[number] | null = null;
   for (const p of pairs) if (best === null || distance(p) < distance(best)) best = p;
   return best && { ...best, move: best.callMid + best.putMid };
+}
+
+/**
+ * Each strike's open interest (#194), calls and puts apart, lowest strike first: the sum of the
+ * contracts on that side at that strike whose open interest is known, or null where none is (the
+ * source gave none, or lists no contract on that side), never a guess. A strike with neither is
+ * left out. `unknown` counts the contracts whose open interest isn't known.
+ */
+export function openInterestByStrike(chain: LevelsChain): { strikes: Array<{ strike: number; calls: number | null; puts: number | null }>; unknown: number } {
+  const byStrike = new Map<number, { strike: number; calls: number | null; puts: number | null }>();
+  let unknown = 0;
+  const add = (rows: readonly LevelsRow[], side: "calls" | "puts") => {
+    for (const r of priced(rows)) {
+      if (!finite(r.openInterest) || r.openInterest < 0) {
+        unknown++;
+        continue;
+      }
+      const at = byStrike.get(r.strike) ?? { strike: r.strike, calls: null, puts: null };
+      at[side] = (at[side] ?? 0) + r.openInterest;
+      byStrike.set(r.strike, at);
+    }
+  };
+  add(chain.calls, "calls");
+  add(chain.puts, "puts");
+  return { strikes: [...byStrike.values()].sort((a, b) => a.strike - b.strike), unknown };
 }

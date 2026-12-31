@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { impliedMove, maxPain, mid, type LevelsChain } from "./levels.js";
+import { impliedMove, maxPain, mid, openInterestByStrike, type LevelsChain } from "./levels.js";
 
 // The Options Levels' math (#192, ADR-0029): max pain and the implied move for one expiry's chain.
 
@@ -100,5 +100,41 @@ describe("impliedMove", () => {
   it("is unavailable when no strike has both a call and a put mid", () => {
     expect(impliedMove(chain([row(100, { bid: 1, ask: 1.2 })], [row(105, { bid: 1, ask: 1.2 })], 100))).toBeNull();
     expect(impliedMove(chain([], [], 100))).toBeNull();
+  });
+});
+
+describe("openInterestByStrike (#194)", () => {
+  it("is each strike's call and put open interest, lowest strike first", () => {
+    const c = chain(
+      [row(105, { openInterest: 300 }), row(100, { openInterest: 0 })],
+      [row(100, { openInterest: 400 }), row(105, { openInterest: 50 })]
+    );
+    expect(openInterestByStrike(c)).toEqual({
+      strikes: [
+        { strike: 100, calls: 0, puts: 400 },
+        { strike: 105, calls: 300, puts: 50 },
+      ],
+      unknown: 0,
+    });
+  });
+
+  it("leaves a side null where the source gives no open interest, never a guess, and counts the contracts", () => {
+    const c = chain(
+      [row(90, { openInterest: null }), row(100, { openInterest: 10 }), row(110, { openInterest: Number.NaN })],
+      [row(90, { openInterest: 5 }), row(100), row(120, { openInterest: 7 })]
+    );
+    expect(openInterestByStrike(c)).toEqual({
+      strikes: [
+        { strike: 90, calls: null, puts: 5 },
+        { strike: 100, calls: 10, puts: null },
+        { strike: 120, calls: null, puts: 7 },
+      ],
+      unknown: 3,
+    });
+  });
+
+  it("adds up two contracts at one strike, and skips a row with no strike", () => {
+    const c = chain([row(100, { openInterest: 10 }), row(100, { openInterest: 4 }), row(null, { openInterest: 99 })], []);
+    expect(openInterestByStrike(c)).toEqual({ strikes: [{ strike: 100, calls: 14, puts: null }], unknown: 0 });
   });
 });

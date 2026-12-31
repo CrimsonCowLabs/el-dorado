@@ -161,12 +161,27 @@ const LEVELS_INFO = {
   parts: [
     { id: "max-pain", name: "Max pain" },
     { id: "implied-move", name: "Implied move" },
+    { id: "open-interest", name: "Open interest" },
   ],
   choiceName: "Expiry",
 };
 const levelsAnswer = (choice: string | null) => ({
   lines: [{ part: "max-pain", price: 10, title: "Max pain 10", color: "#e040fb" }],
   bands: [{ part: "implied-move", halfWidth: choice === "2099-02-20" ? 2 : 0.5, title: "Implied move ±0.50 (11 straddle)" }],
+  histograms: [
+    {
+      part: "open-interest",
+      title: `Open interest ${choice ?? "2099-01-16"}`,
+      series: [
+        { name: "Calls", color: "#ffb020" },
+        { name: "Puts", color: "#9da3ab" },
+      ],
+      rows: [
+        { price: 10, values: [120, 300] },
+        { price: 11, values: [80, null] },
+      ],
+    },
+  ],
   choices: ["2099-01-16", "2099-02-20"],
   choice: choice ?? "2099-01-16",
   source: choice ? "plugin:tastytrade" : "nasdaq",
@@ -1047,8 +1062,23 @@ describe("ChartWidget Options Levels (#192)", () => {
     expect(levelsLayer()?.drawn()).toEqual({
       lines: [{ overlay: "options-levels", price: 10, title: "Max pain 10", color: "#e040fb" }],
       bands: [{ overlay: "options-levels", from: 10.5, to: 11.5, title: "Implied move ±0.50 (11 straddle)", color: "#26c6da" }],
+      histograms: [
+        {
+          overlay: "options-levels",
+          title: "Open interest 2099-01-16",
+          series: [
+            { name: "Calls", color: "#ffb020" },
+            { name: "Puts", color: "#9da3ab" },
+          ],
+          rows: [
+            { price: 10, values: [120, 300] },
+            { price: 11, values: [80, null] },
+          ],
+        },
+      ],
     });
     const legend = screen.getByTestId("chart-legend-levels");
+    expect(legend.textContent).toContain("Open interest 2099-01-16CallsPuts");
     expect(legend.textContent).toContain("2099-01-16");
     expect(legend.textContent).toContain("Max pain 10");
     expect(legend.textContent).toContain("from Nasdaq DELAYED");
@@ -1066,6 +1096,11 @@ describe("ChartWidget Options Levels (#192)", () => {
     await waitFor(() => expect(levelsLayer()?.drawn().lines).toEqual([]));
     expect(levelsLayer()?.drawn().bands).toHaveLength(1);
     expect(screen.getByTestId("chart-legend-levels").textContent).not.toContain("Max pain");
+    fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Open interest" }));
+    expect(saved()).toMatchObject({ overlaySettings: { "options-levels": { off: ["max-pain", "open-interest"] } } });
+    await waitFor(() => expect(levelsLayer()?.drawn().histograms).toEqual([]));
+    fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Open interest" }));
+    await waitFor(() => expect(levelsLayer()?.drawn().histograms).toHaveLength(1));
 
     const select = within(menu).getByRole("combobox", { name: "Options Levels expiry" }) as HTMLSelectElement;
     expect([...select.options].map((o) => o.textContent)).toEqual(["Nearest (2099-01-16)", "2099-01-16", "2099-02-20"]);

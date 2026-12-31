@@ -150,6 +150,9 @@
 // off, with one setting picked from a list the answer gives (the Options Levels' expiry), and the
 // source the levels came from and whether it is delayed. A note on the levels may name several
 // parts (#193), shown while any of them is on, as the Options Levels' gamma exposure notes do.
+// Levels may also answer histograms (#194): bars out from the price pane's right edge, a row at
+// each price with a value per series, such as the Options Levels' open interest by strike, calls
+// and puts apart.
 // 2.12.0 also makes a Market Data Source's `optionChains` a required member (#189, ADR-0029): every
 // source answers option chains, the core reads a symbol's chain for an expiry through the Market
 // Data Source order like any other market data, and Nasdaq and Yahoo are the free fallbacks after
@@ -832,7 +835,7 @@ export interface ChartOverlayDefinition {
   /**
    * With `levels`: the parts the User can switch on and off, each on to start with, in the
    * order the menu lists them. At least one, at most 20, each `id` lower-case letters, digits and
-   * dashes, unique here. Every line and band names the part it belongs to.
+   * dashes, unique here. Every line, band and histogram names the part it belongs to.
    */
   parts?: readonly ChartOverlayPart[];
   /**
@@ -885,6 +888,37 @@ export interface ChartOverlayBand {
 }
 
 /**
+ * A histogram out from the price pane's right edge (#194), as the Volume Profile is drawn, such as
+ * open interest by strike: a row at each price, its bars one per series, side by side down the
+ * row, each as long as its value against the largest of the histogram's. It follows the price
+ * scale, so it stays at its prices as the chart is zoomed.
+ */
+export interface ChartOverlayHistogram {
+  part: string;
+  /** Beside the Overlay's name in the legend: "Open interest 2027-01-15". At most 200 characters. */
+  title: string;
+  /** What each row has a value of, 1 to 4, in the order drawn down a row: [{ name: "Calls", color: "#ffb020" }, ...]. */
+  series: readonly ChartOverlayHistogramSeries[];
+  /**
+   * At most 1,000, each at its own price, with one value per series: zero or more, or null where it
+   * isn't known (drawn as no bar, never as none). A row with no value known is better left out.
+   */
+  rows: readonly ChartOverlayHistogramRow[];
+}
+
+/** One series of a histogram: its name, at most 200 characters, and its colour, `#rrggbb`. */
+export interface ChartOverlayHistogramSeries {
+  name: string;
+  color: string;
+}
+
+/** One row of a histogram: { price: 185, values: [1200, 860] }. */
+export interface ChartOverlayHistogramRow {
+  price: number;
+  values: readonly (number | null)[];
+}
+
+/**
  * A note on a Chart Overlay's levels: { part: "max-pain", text: "Max pain unavailable: no open interest." }.
  * It shows while its part is on; one about several parts names them all (`part: ["call-wall", "put-wall"]`,
  * #193) and shows once while any of them is on. One naming no part always shows.
@@ -900,6 +934,8 @@ export interface ChartOverlayLevels {
   lines: readonly ChartOverlayLine[];
   /** At most 20. */
   bands?: readonly ChartOverlayBand[];
+  /** At most 5 (#194). */
+  histograms?: readonly ChartOverlayHistogram[];
   /** With `choiceName`: the values the User can pick for this symbol, at most 200, and the one answered for. */
   choices?: readonly string[];
   choice?: string;

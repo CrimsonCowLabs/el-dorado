@@ -30,6 +30,11 @@ export type ChartOverlayLevels = {
   lines: Array<{ part: string; price: number; title: string; color?: string }>;
   /** Each a band `halfWidth` above and below the last close. */
   bands: Array<{ part: string; halfWidth: number; title: string; color?: string }>;
+  /**
+   * Each a histogram out from the right edge (#194), such as open interest by strike: a row at each
+   * price with a value per series (calls and puts), null where it isn't known.
+   */
+  histograms: Array<{ part: string; title: string; series: Array<{ name: string; color: string }>; rows: Array<{ price: number; values: Array<number | null> }> }>;
   /** The values its setting can take for this symbol, and the one answered for. */
   choices: string[];
   choice?: string;
@@ -79,5 +84,5 @@ export async function fetchOverlayLevels(key: string, symbol: string, choice?: s
   const query = new URLSearchParams({ symbol, ...(choice !== undefined && { choice }) });
   const body = (await json(await fetch(`/api/chart-overlays/${encodeURIComponent(key)}/levels?${query}`))) as Partial<ChartOverlayLevels>;
   if (!Array.isArray(body?.lines)) throw new Error("The server gave no levels.");
-  return { bands: [], choices: [], notes: [], ...body } as ChartOverlayLevels;
+  return { bands: [], histograms: [], choices: [], notes: [], ...body } as ChartOverlayLevels;
 }

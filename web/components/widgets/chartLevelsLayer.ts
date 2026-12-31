@@ -2,8 +2,11 @@
 // move, as a series primitive on the chart's price series, like the event markers
 // (chartOverlayLayer.ts): each line dashed across the price pane at its price, with its title at the
 // left and its price on the price axis, and each band shaded between its two prices, edged and
-// titled. The series' own scale places them, so they follow every pan and zoom. The chart widget
-// moves the layer onto a rebuilt price series (attachTo).
+// titled. A histogram (#194), such as open interest by strike, is drawn as the Volume Profile is
+// (chartProfileLayer.ts): bars out from the price pane's right edge under the price bars, a row at
+// each price, its series (calls and puts) apart down the row. The series' own scale places them
+// all, so they follow every pan and zoom. The chart widget moves the layer onto a rebuilt price
+// series (attachTo).
 import type {
   IPrimitivePaneRenderer,
   IPrimitivePaneView,
@@ -13,7 +16,7 @@ import type {
   SeriesType,
   Time,
 } from "lightweight-charts";
-import type { DrawnLevels } from "../../lib/chartLevels";
+import { histogramBars, type DrawnLevels } from "../../lib/chartLevels";
 
 type CanvasRenderingTarget2D = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 
@@ -21,11 +24,13 @@ const INK = "#0c0d0f";
 const FONT = '600 10px "Public Sans", system-ui, sans-serif';
 /** How strongly a band is shaded with its colour. */
 const BAND_ALPHA = "1f"; // 0x1f / 255, 12%
+/** How strongly a histogram's bars are filled, see-through so the price bars show over them, as the Volume Profile's are. */
+const HISTOGRAM_ALPHA = "59"; // 0x59 / 255, 35%
 
 export class LevelsLayer implements ISeriesPrimitive<Time> {
   private series: ISeriesApi<SeriesType> | null = null;
   private requestUpdate: (() => void) | null = null;
-  private levels: DrawnLevels = { lines: [], bands: [] };
+  private levels: DrawnLevels = { lines: [], bands: [], histograms: [] };
   private readonly views: readonly IPrimitivePaneView[];
 
   constructor() {
@@ -86,8 +91,14 @@ export class LevelsLayer implements ISeriesPrimitive<Time> {
 
   private drawBands(target: CanvasRenderingTarget2D): void {
     const series = this.series;
-    if (!series || this.levels.bands.length === 0) return;
+    if (!series || (this.levels.bands.length === 0 && this.levels.histograms.length === 0)) return;
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      for (const histogram of this.levels.histograms) {
+        for (const bar of histogramBars(histogram, (price) => series.priceToCoordinate(price), mediaSize.width)) {
+          ctx.fillStyle = bar.color + HISTOGRAM_ALPHA;
+          ctx.fillRect(bar.x, bar.y, bar.width, bar.height);
+        }
+      }
       for (const band of this.levels.bands) {
         const top = series.priceToCoordinate(band.to);
         const bottom = series.priceToCoordinate(band.from);
