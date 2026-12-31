@@ -141,9 +141,10 @@ export async function tickSavedScreens(
     const date = savedScreensDay(now, calendar);
     if (date === null) return null;
     const outcomes: ScreenRunOutcome[] = [];
-    // The time as the tick goes on, from `now` at its start.
-    const started = Date.now();
-    const current = () => new Date(now.getTime() + (Date.now() - started));
+    // The time as the tick goes on, from `now` at its start, by the deps' clock (a test's stands still).
+    const clock = deps.now ?? Date.now;
+    const started = clock();
+    const current = () => new Date(now.getTime() + (clock() - started));
     for (const { userId, screen } of deps.store.scheduled()) {
       if (!screenRunDue(deps.store.run(userId, screen.id, date), current())) continue;
       outcomes.push(await runSavedScreen(deps, userId, screen, date, current));

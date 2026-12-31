@@ -62,6 +62,9 @@ beforeEach(() => {
   delivered = [];
   log = vi.fn();
   deps = {
+    // A clock that stands still, so a tick's tries are kept at the tick's own time however long
+    // the run takes under load (a try 1 ms late made the 30-minute retry look early).
+    now: () => 0,
     store: saved,
     resolve: (userId, screen) => resolveScreen({ watchlist: (u, id) => (u === ANN ? lists[id] ?? null : null), indicators: registry, sp500: ["SPY"] }, userId, screen),
     run: (conditions, symbols) => runScreen({ registry, readHistory, timeBoundMs: 1_000 }, conditions, symbols),
@@ -208,9 +211,8 @@ describe("tickSavedScreens", () => {
   it("records a screen's try at the time it starts, so a long tick's later screens wait their full retry time", async () => {
     saveScreen();
     const late = saveScreen(BEA, above100({ universe: { kind: "sp500" } }));
-    const realNow = Date.now.bind(Date);
     let skew = 0;
-    vi.spyOn(Date, "now").mockImplementation(() => realNow() + skew);
+    deps.now = () => skew;
     const run = deps.run;
     deps.run = async (conditions, symbols) => {
       // The first screen takes 40 minutes.
@@ -222,6 +224,5 @@ describe("tickSavedScreens", () => {
     await tick("2026-11-25T17:00");
     const tried = saved.run(BEA, late.id, "2026-11-25")!;
     expect(Date.parse(tried.lastAttemptAt) - Date.parse("2026-11-25T17:00:00Z")).toBeGreaterThanOrEqual(40 * 60_000);
-    vi.restoreAllMocks();
   });
 });
