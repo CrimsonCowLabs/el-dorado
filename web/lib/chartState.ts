@@ -100,10 +100,21 @@ export type ChartIndicator = {
   params: Record<string, number>;
   /** Each output's style, by output key, where it isn't the Indicator's own. */
   styles: Record<string, IndicatorStyle>;
+  /** What it is calculated from when it isn't the price (#209): another copy on the chart, by its
+   * id, and which of that copy's outputs ("an SMA of the RSI"). Never itself or a cycle, along a
+   * chain of at most MAX_CHAIN_LENGTH copies (readChartState drops a source that breaks that). */
+  source?: IndicatorSource;
 };
+
+/** Another copy's output a copy is calculated from (#209). */
+export type IndicatorSource = { copy: string; output: string };
 
 /** The most Indicators one chart shows. */
 export const MAX_CHART_INDICATORS = 50;
+
+/** The most copies in one chain of sources, the copy itself included (the server's
+ * indicators/chain.ts MAX_CHAIN_LENGTH): an SMA of an RSI is 2. */
+export const MAX_CHAIN_LENGTH = 5;
 
 export type ChartState = {
   interval: BarInterval;
@@ -211,6 +222,8 @@ function readView(raw: unknown): ChartView | null {
 
 const COLOR = /^#[0-9a-f]{6}$/i;
 const ID = /^[A-Za-z0-9:_-]{1,64}$/;
+/** An output's key, read loosely as a style's is. */
+const OUTPUT_KEY = /^[A-Za-z0-9_]{1,64}$/;
 
 function readStyle(raw: unknown): IndicatorStyle | null {
   if (!isObject(raw)) return null;
@@ -239,7 +252,12 @@ function readIndicator(raw: unknown): ChartIndicator | null {
       if (style) styles[key] = style;
     }
   }
-  return { id: raw.id, indicator: raw.indicator, params, styles };
+  const source = raw.source;
+  const copy: ChartIndicator = { id: raw.id, indicator: raw.indicator, params, styles };
+  if (isObject(source) && typeof source.copy === "string" && ID.test(source.copy) && typeof source.output === "string" && OUTPUT_KEY.test(source.output)) {
+    copy.source = { copy: source.copy, output: source.output };
+  }
+  return copy;
 }
 
 function readIndicators(raw: unknown): ChartIndicator[] {
@@ -252,7 +270,70 @@ function readIndicators(raw: unknown): ChartIndicator[] {
     seen.add(copy.id);
     out.push(copy);
   }
+  return withSourcesThatHold(out);
+}
+
+/** The copies with each source that isn't another copy on the chart, or that comes back round
+ * to one it passed, or makes a chain longer than MAX_CHAIN_LENGTH, dropped (#209): that copy is
+ * calculated from the price again. */
+function withSourcesThatHold(copies: ChartIndicator[]): ChartIndicator[] {
+  const byId = new Map(copies.map((c) => [c.id, c]));
+  for (const copy of copies) {
+    const seen = new Set([copy.id]);
+    for (let at = copy.source; at; at = byId.get(at.copy)?.source) {
+      if (!byId.has(at.copy) || seen.has(at.copy) || seen.size >= MAX_CHAIN_LENGTH) {
+        delete copy.source;
+        break;
+      }
+      seen.add(at.copy);
+    }
+  }
+  return copies;
+}
+
+/** How many copies a copy's chain of sources is, the copy itself included: 1 on the price. */
+function chainLength(copies: readonly ChartIndicator[], id: string): number {
+  let length = 0;
+  const seen = new Set<string>();
+  for (let at: ChartIndicator | undefined = copies.find((c) => c.id === id); at && !seen.has(at.id); at = at.source && copies.find((c) => c.id === at!.source!.copy)) {
+    seen.add(at.id);
+    length++;
+  }
+  return length;
+}
+
+/** Every copy that reads `id`'s output (#209), whether directly or through another, nearest first. */
+export function dependantsOf(copies: readonly ChartIndicator[], id: string): ChartIndicator[] {
+  const out: ChartIndicator[] = [];
+  const reached = new Set([id]);
+  for (let i = -1; i < out.length; i++) {
+    const from = i < 0 ? id : out[i].id;
+    for (const c of copies) {
+      if (c.source?.copy === from && !reached.has(c.id)) {
+        reached.add(c.id);
+        out.push(c);
+      }
+    }
+  }
   return out;
+}
+
+/** The longest chain of copies reading `id`, it included: 1 when none does. */
+function dependantHeight(copies: readonly ChartIndicator[], id: string, seen: Set<string> = new Set()): number {
+  if (seen.has(id)) return 0;
+  seen.add(id);
+  let most = 0;
+  for (const c of copies) if (c.source?.copy === id) most = Math.max(most, dependantHeight(copies, c.id, seen));
+  seen.delete(id);
+  return 1 + most;
+}
+
+/** Whether copy `id` can be calculated from `from`'s output (#209): another copy, not one that
+ * reads `id` (a cycle), and keeping every chain through `id` to MAX_CHAIN_LENGTH copies. */
+export function canReadFrom(copies: readonly ChartIndicator[], id: string, from: string): boolean {
+  if (from === id || !copies.some((c) => c.id === from)) return false;
+  if (dependantsOf(copies, id).some((c) => c.id === from)) return false;
+  return chainLength(copies, from) + dependantHeight(copies, id) <= MAX_CHAIN_LENGTH;
 }
 
 /** The saved Chart Overlays: each a key once, at most MAX_CHART_OVERLAYS; the default when there
@@ -425,25 +506,33 @@ export function addIndicator(
   return { ...state, indicators: [...state.indicators, copy] };
 }
 
-/** A change to one copy, from the Indicators dialog. */
-export type IndicatorChange = { params?: Record<string, number>; styles?: Record<string, IndicatorStyle> };
+/** A change to one copy, from the Indicators dialog: `source` another copy's output to calculate
+ * it from (#209), or null for the price. */
+export type IndicatorChange = { params?: Record<string, number>; styles?: Record<string, IndicatorStyle>; source?: IndicatorSource | null };
 
-/** One copy's parameters or styles changed: each merges over its own, `styles` by output. */
+/** One copy's parameters or styles changed: each merges over its own, `styles` by output. Its
+ * source is changed only to one it can read from (canReadFrom). */
 export function updateIndicator(state: ChartState, id: string, change: IndicatorChange): ChartState {
+  if (change.source && !canReadFrom(state.indicators, id, change.source.copy)) return state;
   return {
     ...state,
     indicators: state.indicators.map((c) => {
       if (c.id !== id) return c;
       const styles = { ...c.styles };
       for (const [key, style] of Object.entries(change.styles ?? {})) styles[key] = { ...styles[key], ...style };
-      return { ...c, params: change.params ? { ...c.params, ...change.params } : c.params, styles };
+      const next: ChartIndicator = { ...c, params: change.params ? { ...c.params, ...change.params } : c.params, styles };
+      if (change.source) next.source = { ...change.source };
+      else if (change.source === null) delete next.source;
+      return next;
     }),
   };
 }
 
-/** A copy removed, with its pane's saved size. */
+/** A copy removed, with its pane's saved size, and every copy that reads its output (#209,
+ * dependantsOf), which can't be calculated without it: the dialog asks first, naming them. */
 export function removeIndicator(state: ChartState, id: string): ChartState {
+  const gone = new Set([id, ...dependantsOf(state.indicators, id).map((c) => c.id)]);
   const paneSizes = { ...state.paneSizes };
-  delete paneSizes[id];
-  return { ...state, indicators: state.indicators.filter((c) => c.id !== id), paneSizes };
+  for (const pane of gone) delete paneSizes[pane];
+  return { ...state, indicators: state.indicators.filter((c) => !gone.has(c.id)), paneSizes };
 }

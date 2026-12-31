@@ -859,6 +859,48 @@ describe("ChartWidget Indicators", () => {
     expect(saved()).toMatchObject({ indicators: [{ id: "SMA20" }], paneSizes: {} });
   });
 
+  it("calculates an SMA from the RSI's output, picked as its Source, and draws it in the RSI's pane (#209)", async () => {
+    show({ window: "6M", indicators: [{ id: "r", indicator: "rsi", params: {}, styles: {} }, { id: "s", indicator: "sma", params: { length: 9 }, styles: {} }] });
+    await loaded();
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Edit SMA 9" }));
+    const source = within(dialog).getByRole("combobox", { name: "Source" });
+    // The RSI can be a source; the SMA itself isn't offered.
+    expect(within(source).getAllByRole("option").map((o) => o.textContent)).toEqual(["Price", "RSI 14"]);
+    fireEvent.change(source, { target: { value: JSON.stringify(["r", "rsi"]) } });
+    expect(saved()).toMatchObject({ indicators: [{ id: "r" }, { id: "s", source: { copy: "r", output: "rsi" } }] });
+    expect(within(dialog).getAllByText("SMA 9 (RSI 14)").length).toBeGreaterThan(0);
+    await waitFor(() =>
+      expect(calculations.at(-1)?.indicators[1]).toEqual({ indicator: "sma", params: { length: 9 }, source: { indicator: "rsi", params: { length: 14 }, output: "rsi" } })
+    );
+    // Drawn in the RSI's pane (1), not over the price.
+    await waitFor(() => {
+      const smaCall = fake.chart.addSeries.mock.calls.findLast(([, options]) => (options as { color?: string })?.color === "#ffd966");
+      expect(smaCall?.[2]).toBe(1);
+    });
+    expect(fake.state.panes).toHaveLength(2);
+  });
+
+  it("asks before removing a copy others are calculated from, and removes them with it (#209)", async () => {
+    const copies = [
+      { id: "r", indicator: "rsi", params: {}, styles: {} },
+      { id: "s", indicator: "sma", params: { length: 9 }, styles: {}, source: { copy: "r", output: "rsi" } },
+      { id: "t", indicator: "sma", params: {}, styles: {} },
+    ];
+    show({ window: "6M", indicators: copies, paneSizes: { r: 0.5 } });
+    await loaded();
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove RSI 14" }));
+    const ask = within(dialog).getByRole("alertdialog", { name: "Remove RSI 14?" });
+    expect(ask.textContent).toContain("SMA 9 (RSI 14) is calculated from RSI 14");
+    expect((saved() as { indicators: unknown[] } | undefined)?.indicators ?? copies).toHaveLength(3);
+    fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+    expect(within(dialog).queryByRole("alertdialog")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove RSI 14" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove 2" }));
+    expect(saved()).toMatchObject({ indicators: [{ id: "t" }], paneSizes: {} });
+  });
+
   it("gives RSI and MACD each a pane, whose sizes are saved and come back", async () => {
     show({ window: "6M", indicators: ["RSI", "MACD"], paneSizes: { price: 2, RSI: 0.75 } });
     await loaded();

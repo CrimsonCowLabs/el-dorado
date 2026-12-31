@@ -71,3 +71,36 @@ describe("applyTemplate", () => {
     expect(over.leftOut).toEqual([`RSI 14 (a chart shows at most ${MAX_CHART_INDICATORS} Indicators)`]);
   });
 });
+
+describe("applyTemplate with copies on another's output (#209)", () => {
+  const smaOf = (id: string, source: string, length = 9): ChartIndicator => ({ ...copy(id, "sma", { length }), source: { copy: source, output: "rsi" } });
+
+  it("round-trips a chain, and on Add reads a re-id'd source by its new id", () => {
+    const chain = [copy("rsi-1", "rsi"), smaOf("sma-1", "rsi-1")];
+    expect(templateOfChart({ indicators: chain, paneSizes: {} }).indicators).toEqual(chain);
+    const t = template({ indicators: chain, paneSizes: {}, unavailable: [] });
+    expect(applyTemplate({ indicators: [], paneSizes: {} }, t, INFOS, "replace").next.indicators).toEqual(chain);
+    // The chart has a different RSI as rsi-1 and an sma-1, so both come in under new ids.
+    const chart = { indicators: [copy("rsi-1", "rsi", { length: 7 }), copy("sma-1", "sma")], paneSizes: {} };
+    const added = applyTemplate(chart, t, INFOS, "add");
+    expect(added.next.indicators.slice(2)).toEqual([copy("rsi-2", "rsi"), smaOf("sma-2", "rsi-2")]);
+  });
+
+  it("on Add reads the chart's own copy where it matched one, and matches only a copy reading the same", () => {
+    const t = template({ indicators: [copy("r", "rsi"), smaOf("s", "r")], paneSizes: {}, unavailable: [] });
+    const chart = { indicators: [copy("rsi-1", "rsi"), copy("sma-1", "sma", { length: 9 })], paneSizes: {} };
+    const added = applyTemplate(chart, t, INFOS, "add");
+    expect(added.alreadyShown).toEqual(["RSI 14"]);
+    expect(added.next.indicators.slice(2)).toEqual([smaOf("s", "rsi-1")]);
+    // Applied again, the SMA of that RSI is on the chart too.
+    expect(applyTemplate(added.next, t, INFOS, "add").alreadyShown).toEqual(["RSI 14", "SMA 9 (RSI 14)"]);
+  });
+
+  it("leaves out a copy whose source is left out, saying so", () => {
+    const mom = copy("mom", "example:momentum");
+    const t = template({ indicators: [mom, { ...smaOf("s", "mom"), source: { copy: "mom", output: "value" } }], paneSizes: {} });
+    const applied = applyTemplate({ indicators: [], paneSizes: {} }, t, INFOS, "replace");
+    expect(applied.next.indicators).toEqual([]);
+    expect(applied.leftOut).toEqual(["Momentum (the example Plugin is switched off)", "SMA 9 (its source was left out)"]);
+  });
+});

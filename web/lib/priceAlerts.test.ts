@@ -18,6 +18,7 @@ import {
   indicatorLineOptions,
   indicatorParamsProblem,
   lineOptionKey,
+  sameLine,
   expiryProblem,
   isPastExpiry,
   ALERT_CONDITIONS_MAX,
@@ -339,5 +340,17 @@ describe("an alert of several conditions (#200)", () => {
     expect(alertDraftProblem({ ...input, conditions: [] }, false)).toBe("Add a condition.");
     const bad = { ...input, conditions: [input.conditions[0], { condition: "less-than" as const, price: Number.NaN }] };
     expect(alertDraftProblem(bad, false)).toBe("Condition 2: Enter a price above 0.");
+  });
+});
+
+describe("a line read from another line (#209)", () => {
+  const rsi = { indicator: "rsi", params: { length: 14 }, output: "rsi" };
+  const smaOfRsi = { indicator: "sma", params: { length: 9 }, output: "sma", source: rsi };
+
+  it("is the same line only as one read from the same line, and an option of its own", () => {
+    expect(sameLine(smaOfRsi, { ...smaOfRsi, source: { ...rsi } })).toBe(true);
+    expect(sameLine(smaOfRsi, { ...smaOfRsi, source: { ...rsi, params: { length: 7 } } })).toBe(false);
+    expect(sameLine(smaOfRsi, { indicator: "sma", params: { length: 9 }, output: "sma" })).toBe(false);
+    expect(lineOptionKey(smaOfRsi)).toBe("sma|sma|rsi|rsi");
   });
 });

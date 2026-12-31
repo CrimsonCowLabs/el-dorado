@@ -4,7 +4,8 @@
 // Indicator (#171) checks.
 import type { IndicatorBar } from "@crimsoncowlabs/el-dorado-plugin-api";
 import type { HistoryResult, Sessions } from "../priceHistory.js";
-import { anchorIndex, calculateIndicator, lookbackOf, resolveParams, type IndicatorRegistry } from "./registry.js";
+import { anchorIndex, type IndicatorRegistry } from "./registry.js";
+import { chainCalculator, chainLookback, type IndicatorSourceSpec } from "./chain.js";
 
 /** The Indicator isn't registered, or its Plugin is switched off. */
 export class IndicatorUnavailableError extends Error {
@@ -22,6 +23,8 @@ export interface SymbolIndicatorRequest {
   indicator: string;
   /** Its parameters; any left out are their defaults. */
   params?: Record<string, unknown>;
+  /** Another Indicator's output it is calculated from (#209), when it isn't the price. */
+  source?: IndicatorSourceSpec;
 }
 
 export interface SymbolIndicatorValues {
@@ -39,14 +42,13 @@ export async function calculateForSymbol(
   readHistory: ReadHistory,
   request: SymbolIndicatorRequest
 ): Promise<SymbolIndicatorValues> {
-  const entry = registry.get(request.indicator);
-  if (!entry) throw new IndicatorUnavailableError(request.indicator);
-  const params = resolveParams(entry.definition, request.params);
-  const warmup = lookbackOf(entry.definition, params);
+  if (!registry.get(request.indicator)) throw new IndicatorUnavailableError(request.indicator);
+  const spec = { indicator: request.indicator, params: request.params, ...(request.source && { source: request.source }) };
+  const warmup = chainLookback(registry, spec);
   const history = await readHistory(request.symbol, request.window, request.sessions ?? "core", warmup);
   const bars: IndicatorBar[] = history.candles.map((c) => ({ ...c, volume: c.volume ?? 0 }));
   const anchor = anchorIndex(bars, history.windowStart);
-  const values = await calculateIndicator(entry.definition, bars, params, anchor);
+  const values = await chainCalculator(registry, bars, anchor)(spec);
   return {
     bars: bars.slice(anchor),
     values: Object.fromEntries(Object.entries(values).map(([key, series]) => [key, series.slice(anchor)])),

@@ -244,6 +244,40 @@ describe("POST /api/indicators/calculate", () => {
   });
 });
 
+describe("an Indicator on another's output (#209)", () => {
+  const smaOfSma = { indicator: "sma", params: { length: 3 }, source: { indicator: "sma", params: { length: 5 }, output: "sma" } };
+
+  it("is calculated over its source's values, its warmup the two lookbacks added up", async () => {
+    const { call, close } = await serve(coreRegistry());
+    try {
+      expect((await call("/lookback", { indicators: [smaOfSma] })).body).toEqual({ bars: 8 });
+      const { body } = await call("/calculate", { bars: rows, indicators: [smaOfSma.source, smaOfSma] });
+      const [source, chained] = body.results.map((r: { values: Record<string, (number | null)[]> }) => r.values.sma);
+      expect(chained).toHaveLength(bars.length);
+      expect(chained.slice(0, 6)).toEqual(Array(6).fill(null));
+      expect(chained[6]).toBeCloseTo((source[4] + source[5] + source[6]) / 3, 10);
+    } finally {
+      close();
+    }
+  });
+
+  it("is an error in its place when its source can't be calculated, and refused when its sources aren't a chain", async () => {
+    const registry = coreRegistry();
+    const on = { value: false };
+    pluginIndicator(registry, on);
+    const { call, close } = await serve(registry);
+    try {
+      const { body } = await call("/calculate", { bars: rows, indicators: [{ indicator: "sma", source: { indicator: "example:momentum", output: "value" } }] });
+      expect(body.results[0].error).toMatch(/^its source Momentum 10 can't be calculated: the example Plugin is switched off/);
+      expect((await call("/calculate", { bars: rows, indicators: [{ indicator: "sma", source: { indicator: "rsi" } }] })).status).toBe(400);
+      const deep = [1, 2, 3, 4, 5].reduce<Record<string, unknown>>((s) => ({ indicator: "sma", output: "sma", source: s }), { indicator: "sma", output: "sma" });
+      expect((await call("/lookback", { indicators: [{ indicator: "sma", source: deep }] })).status).toBe(400);
+    } finally {
+      close();
+    }
+  });
+});
+
 describe("GET /api/indicators/:key/values", () => {
   it("calculates an Indicator for a symbol on the server, warmed up, over its Chart Window's bars", async () => {
     // As /history serves 6M with warmup bars: 25 before the window, its first marked.

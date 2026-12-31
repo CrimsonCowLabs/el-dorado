@@ -75,7 +75,13 @@ export type AlertShownStatus = AlertStatus | "expired";
 export const ALERT_NOTE_MAX_LENGTH = 200;
 
 /** One line of an Indicator (#171): the registered Indicator, its parameters and which output. */
-export type IndicatorLineRef = { indicator: string; params: Record<string, number>; output: string };
+export type IndicatorLineRef = {
+  indicator: string;
+  params: Record<string, number>;
+  output: string;
+  /** The line its Indicator is calculated from when it isn't the price (#209, an SMA of an RSI). */
+  source?: IndicatorLineRef;
+};
 
 /** What an alert is on, when not its own price: a line Drawing (#166), or an Indicator (#171):
  * what crosses (`of`, the price or a line) and what it crosses (`against`, a line or the alert's
@@ -299,9 +305,13 @@ export function newIndicatorCondition(line: IndicatorLineChoice, onPrice: boolea
 export const sameSide = (a: IndicatorLineRef | "price" | "level", b: IndicatorLineRef | "price" | "level") =>
   typeof a === "object" && typeof b === "object" ? sameLine(a, b) : a === b;
 
-/** Whether two refs name the same line: the same Indicator, output and parameters. */
-export const sameLine = (a: IndicatorLineRef, b: IndicatorLineRef) =>
-  a.indicator === b.indicator && a.output === b.output && JSON.stringify(Object.entries(a.params).sort()) === JSON.stringify(Object.entries(b.params).sort());
+/** Whether two refs name the same line: the same Indicator, output and parameters, read from the
+ * same line (#209) or both from the price. */
+export const sameLine = (a: IndicatorLineRef, b: IndicatorLineRef): boolean =>
+  a.indicator === b.indicator &&
+  a.output === b.output &&
+  JSON.stringify(Object.entries(a.params).sort()) === JSON.stringify(Object.entries(b.params).sort()) &&
+  (a.source && b.source ? sameLine(a.source, b.source) : !a.source && !b.source);
 
 /** Why an Indicator alert's lines can't be saved, or null. */
 export function indicatorTargetProblem(target: IndicatorTarget): string | null {
@@ -315,8 +325,12 @@ export function indicatorTargetProblem(target: IndicatorTarget): string | null {
  * it has more than one ("MACD Signal"). */
 export type IndicatorLineOption = { key: string; info: IndicatorInfo; output: string; label: string };
 
-/** The option a line is, by key; it may name an Indicator that isn't listed now. */
-export const lineOptionKey = (ref: IndicatorLineRef): string => `${ref.indicator}|${ref.output}`;
+/** The option a line is, by key; it may name an Indicator that isn't listed now. A line read
+ * from another (#209) is an option of its own, by its chain, as no listed one is. */
+export const lineOptionKey = (ref: IndicatorLineRef): string => {
+  const key = `${ref.indicator}|${ref.output}`;
+  return ref.source ? `${key}|${lineOptionKey(ref.source)}` : key;
+};
 
 /** Every registered Indicator's lines, in the order they are listed. */
 export function indicatorLineOptions(infos: readonly IndicatorInfo[]): IndicatorLineOption[] {

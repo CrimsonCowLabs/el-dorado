@@ -51,6 +51,29 @@ describe("a template's content", () => {
   });
 });
 
+describe("a template's copies on another's output (#209)", () => {
+  const smaOfRsi = { id: "sma-2", indicator: "sma", params: { length: 9 }, styles: {}, source: { copy: "rsi-1", output: "rsi" } };
+
+  it("keep their sources, each another of the template's copies", () => {
+    expect(templateContentOf({ indicators: [rsi, smaOfRsi] })?.indicators[1]).toEqual(smaOfRsi);
+  });
+
+  it("are refused when a source isn't another copy, goes round in a cycle or is too deep", () => {
+    const chain = Array.from({ length: 6 }, (_, i) => ({ id: `s-${i}`, indicator: "sma", params: {}, styles: {}, ...(i > 0 && { source: { copy: `s-${i - 1}`, output: "sma" } }) }));
+    expect(templateContentOf({ indicators: chain.slice(0, 5) })).not.toBeNull();
+    for (const bad of [
+      [smaOfRsi],
+      [rsi, { ...smaOfRsi, source: { copy: "sma-2", output: "sma" } }],
+      [{ ...rsi, source: { copy: "sma-2", output: "sma" } }, smaOfRsi],
+      [rsi, { ...smaOfRsi, source: { copy: "rsi-1" } }],
+      [rsi, { ...smaOfRsi, source: { copy: "rsi-1", output: "rsi", more: 1 } }],
+      chain,
+    ]) {
+      expect(templateContentOf({ indicators: bad }), JSON.stringify(bad)).toBeNull();
+    }
+  });
+});
+
 describe("the template store", () => {
   it("keeps each User's own, by name whatever its case", () => {
     const b = store.create(ANN, " trend ", content);

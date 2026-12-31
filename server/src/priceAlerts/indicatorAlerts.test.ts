@@ -8,9 +8,9 @@ import type { ReadHistory } from "../indicators/forSymbol.js";
 import { createIndicatorRegistry, defineIndicator } from "../indicators/registry.js";
 import type { HistoryResult } from "../priceHistory.js";
 import { indicatorsRouter } from "../routes/indicators.js";
-import type { AlertFire, IndicatorLineRef } from "./alerts.js";
+import { conditionProblem, type AlertFire, type IndicatorLineRef } from "./alerts.js";
 import { listed, type OneConditionAlert } from "./alerts.testSupport.js";
-import { alertHistorySessions, indicatorAlertCalculator, indicatorAlertPause, withLiveTick } from "./indicatorAlerts.js";
+import { alertHistorySessions, indicatorAlertCalculator, indicatorAlertPause, resolveIndicatorTarget, withLiveTick } from "./indicatorAlerts.js";
 import { checkPriceAlerts, type JobQuote, type PriceAlertJobDeps } from "./job.js";
 import { openPriceAlertStore, type PriceAlertStore } from "./store.js";
 
@@ -420,5 +420,52 @@ describe("an alert of several conditions (#200)", () => {
     expect(store.get(ANN, alert.id)!.status).toBe("active");
     exampleOn = true;
     expect(await checkPriceAlerts(deps())).toHaveLength(1);
+  });
+});
+
+describe("an alert on an Indicator calculated from another's output (#209)", () => {
+  const momentum5 = { indicator: "example:momentum", params: { length: 5 }, output: "value" };
+  const smaOfMomentum: IndicatorLineRef = { indicator: "sma", params: { length: 3 }, output: "sma", source: momentum5 };
+
+  function risingAtTheEnd() {
+    const days = tradingDays(40, "2026-12-29");
+    const closes = days.map((_, i) => (i < 37 ? 100 : 100 + (i - 36) * 10));
+    history = { bars: days.map((time, i) => ({ time, open: closes[i], high: closes[i], low: closes[i], close: closes[i], volume: 0 })), windowStart: days[20] };
+    now = Date.parse("2026-12-29T15:00:00Z");
+    quote = { price: closes.at(-1)!, source: "nasdaq", time: null };
+  }
+
+  it("calculates the chain the chart draws, with its lookbacks added up as warmup, and keeps it", async () => {
+    risingAtTheEnd();
+    const alert = store.create(ANN, listed(input({ kind: "indicator", of: smaOfMomentum, against: "level" }, { price: 15 })))!;
+    expect(store.get(ANN, alert.id)!.conditions[0].target).toEqual({ kind: "indicator", of: smaOfMomentum, against: "level" });
+    const [notice] = await checkPriceAlerts(deps());
+    expect(reads[0].warmup).toBe(8);
+    const posted = (await readHistory("AAPL", "1Y", "core", 8)).candles as IndicatorBar[];
+    const [chart] = await chartValues(posted, history.windowStart, [{ indicator: "sma", params: { length: 3 }, source: momentum5 } as never]);
+    expect(fires[0]).toMatchObject({ value: chart.sma.at(-1), level: 15, subject: "SMA 3 (Momentum 5)" });
+    expect(chart.sma.at(-1)).toBeCloseTo(20, 10);
+    expect(notice.message).toMatch(/^AAPL's SMA 3 \(Momentum 5\) crossed up through 15\.00/);
+  });
+
+  it("waits while its source's Plugin is switched off", async () => {
+    risingAtTheEnd();
+    store.create(ANN, listed(input({ kind: "indicator", of: smaOfMomentum, against: "level" }, { price: 15 })));
+    exampleOn = false;
+    expect(indicatorAlertPause(registry, { kind: "indicator", of: smaOfMomentum, against: "level" })).toBe("paused: the example Plugin is switched off");
+    expect(await checkPriceAlerts(deps())).toEqual([]);
+    expect(reads).toEqual([]);
+    exampleOn = true;
+    expect(await checkPriceAlerts(deps())).toHaveLength(1);
+  });
+
+  it("is kept with every Indicator along its chain resolved, and refused when one isn't right", () => {
+    const resolve = (of: IndicatorLineRef) => resolveIndicatorTarget(registry, { kind: "indicator", of, against: "level" });
+    expect(resolve({ indicator: "sma", params: {}, output: "sma", source: { indicator: "rsi", params: {}, output: "rsi" } })).toEqual({
+      target: { kind: "indicator", of: { indicator: "sma", params: { length: 20 }, output: "sma", source: { indicator: "rsi", params: { length: 14 }, output: "rsi" } }, against: "level" },
+    });
+    expect(resolve({ ...smaOfMomentum, source: { ...momentum5, output: "nope" } })).toEqual({ error: 'Momentum has no output "nope": it has value.' });
+    const deep = [1, 2, 3, 4, 5].reduce<IndicatorLineRef>((source) => ({ ...sma(2), source }), sma(2));
+    expect(conditionProblem({ condition: "crossing", price: 1, target: { kind: "indicator", of: deep, against: "level" } }, "AAPL")).toMatch(/sources go at most 4 deep/);
   });
 });

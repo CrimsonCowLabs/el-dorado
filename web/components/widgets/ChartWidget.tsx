@@ -39,6 +39,7 @@ import {
   indicatorLineChoices,
   indicatorSpecs,
   lookbackSpecs,
+  paneOf,
   MAX_WARMUP_BARS,
   mostBarsAhead,
   outputStyle,
@@ -226,15 +227,15 @@ function buildSeries(chart: IChartApi, chartType: ChartType, shown: readonly Sho
   const vol = add(chart.addSeries(HistogramSeries, { priceScaleId: "vol", priceFormat: { type: "volume" } }));
   vol.priceScale().applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
 
-  // Each copy's outputs (#162): over the price in the price pane, or in a pane of the copy's own.
-  const panes = ["price"];
+  // Each copy's outputs (#162): over the price in the price pane, or in a pane of the copy's own;
+  // one over the price calculated from a copy in a pane (#209, an SMA of the RSI) in that pane.
+  const panes = ["price", ...shown.filter((s) => s.info.placement === "pane").map((s) => s.copy.id)];
   const setters: Array<(drawn: Candle[], values: ReadonlyMap<string, CopyValues>) => void> = [];
-  for (const { copy, info } of shown) {
-    let pane = 0;
-    if (info.placement === "pane") {
-      pane = panes.length;
-      panes.push(copy.id);
-    }
+  // Added a pane at a time, in order: lightweight-charts makes a pane only after the last one.
+  const paneIndex = (s: ShownIndicator) => Math.max(0, panes.indexOf(paneOf(s)));
+  for (const s of [...shown].sort((a, b) => paneIndex(a) - paneIndex(b))) {
+    const { copy, info } = s;
+    const pane = paneIndex(s);
     const lines = new Map<string, ISeriesApi<SeriesType>>();
     // The times a copy draws at: the drawn bars', then any past the last bar (#163).
     // The times past the last bar only: values calculated a bar or more behind (a replay step or a
@@ -1126,12 +1127,12 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // The series are rebuilt when the chart type or the copies drawn change (which, where, in what
   // colours); new parameters or bars only set their data.
   const structureKey = `${state.chartType}|${JSON.stringify(
-    copies.map(({ copy, info }) => [
-      copy.id,
-      info.key,
-      info.placement,
-      info.outputs.map((o) => [o.key, o.kind, outputStyle(copy, o)]),
-      (info.fills ?? []).map((f) => [f.key, f.from, f.to, fillStyle(copy, f)]),
+    copies.map((s) => [
+      s.copy.id,
+      s.info.key,
+      paneOf(s),
+      s.info.outputs.map((o) => [o.key, o.kind, outputStyle(s.copy, o)]),
+      (s.info.fills ?? []).map((f) => [f.key, f.from, f.to, fillStyle(s.copy, f)]),
     ])
   )}`;
   const copiesRef = useRef(copies);

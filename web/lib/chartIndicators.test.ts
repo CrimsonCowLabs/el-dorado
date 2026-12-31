@@ -19,6 +19,7 @@ import {
   mostBarsAhead,
   fillStyle,
   indicatorLineChoices,
+  paneOf,
 } from "./chartIndicators";
 import type { ChartIndicator } from "./chartState";
 import type { IndicatorInfo } from "./indicatorsApi";
@@ -267,5 +268,30 @@ describe("indicatorLineChoices (#171)", () => {
       { key: "c:histogram", copyId: "c", ref: { indicator: "macd", params: { fast: 5, slow: 26, signal: 9 }, output: "histogram" }, label: "MACD 5 26 9 Histogram", last: null },
       { key: "c:macd", copyId: "c", ref: { indicator: "macd", params: { fast: 5, slow: 26, signal: 9 }, output: "macd" }, label: "MACD 5 26 9 MACD", last: null },
     ]);
+  });
+});
+
+describe("a copy on another's output (#209)", () => {
+  const rsi: IndicatorInfo = { ...sma, key: "rsi", shortName: "RSI", placement: "pane", parameters: [{ ...sma.parameters[0], default: 14 }], outputs: [{ key: "rsi", label: "RSI", kind: "line", color: "#ff9900" }] };
+  const on = (c: ChartIndicator, source: string, output: string): ChartIndicator => ({ ...c, source: { copy: source, output } });
+  const chart = [copy("r", "rsi"), on(copy("s", "sma", { length: 9 }), "r", "rsi"), on(copy("m", "sma"), "c", "macd"), copy("c", "macd"), on(copy("x", "sma"), "b", "value"), copy("b", "example:momentum")];
+
+  it("is shown with what it reads while that is shown, and named with it", () => {
+    const shown = shownIndicators(chart, [sma, rsi, macd]);
+    // x reads the momentum copy, which isn't listed, so it isn't shown either.
+    expect(shown.map((s) => s.copy.id)).toEqual(["r", "s", "m", "c"]);
+    expect(shown.map(indicatorLabel)).toEqual(["RSI 14", "SMA 9 (RSI 14)", "SMA 20 (MACD 12 26 9 MACD)", "MACD 12 26 9"]);
+    // Drawn in its source's pane, a pane Indicator in its own.
+    expect(shown.map(paneOf)).toEqual(["r", "r", "c", "c"]);
+  });
+
+  it("is calculated with the chain it reads, nested, for the chart, its warmup and its alerts", () => {
+    const shown = shownIndicators(chart, [sma, rsi, macd]);
+    const rsiSpec = { indicator: "rsi", params: { length: 14 } };
+    expect(indicatorSpecs(shown)[1]).toEqual({ indicator: "sma", params: { length: 9 }, source: { ...rsiSpec, output: "rsi" } });
+    expect(lookbackSpecs(chart)[1]).toEqual({ indicator: "sma", params: { length: 9 }, source: { indicator: "rsi", params: {}, output: "rsi" } });
+    expect(lookbackSpecs(chart)[4]).toEqual({ indicator: "sma", params: {}, source: { indicator: "example:momentum", params: {}, output: "value" } });
+    const [, line] = indicatorLineChoices(shown, null, null);
+    expect(line).toMatchObject({ copyId: "s", label: "SMA 9 (RSI 14)", ref: { indicator: "sma", params: { length: 9 }, output: "sma", source: { ...rsiSpec, output: "rsi" } } });
   });
 });

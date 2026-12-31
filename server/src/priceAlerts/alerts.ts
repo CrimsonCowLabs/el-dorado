@@ -25,6 +25,7 @@
 // (AlertState's `symbols`), and fires for each symbol where the conditions come to hold, naming
 // it. Its conditions are on the price and on Indicators, never a line Drawing, which is on one
 // symbol. watchlistAlerts.ts says which of its symbols a round checks.
+import { MAX_CHAIN_LENGTH } from "../indicators/chain.js";
 import { isDrawingId } from "../drawings.js";
 import { checkConditionList, conditionMet, seriesConditionAt, type Condition, type ConditionCheck } from "./conditions.js";
 import type { IndicatorAlertNames, IndicatorAlertSeries } from "./indicatorAlerts.js";
@@ -68,11 +69,14 @@ export const ALERT_NOTE_MAX_LENGTH = 200;
 
 /** One line of an Indicator (#171): the registered Indicator's key ("sma", "example:momentum"),
  * its parameters (every one, as the server resolved them when the alert was saved) and which of
- * its outputs ("value", "signal"). */
+ * its outputs ("value", "signal"); and, for an Indicator calculated from another's output rather
+ * than the price (#209, indicators/chain.ts), that one's line as its `source`, so the alert
+ * calculates the chain the chart draws without the chart. */
 export interface IndicatorLineRef {
   indicator: string;
   params: Record<string, number>;
   output: string;
+  source?: IndicatorLineRef;
 }
 
 /** What an alert's price is compared with, besides its own price level: a line Drawing of the
@@ -301,14 +305,18 @@ const OUTPUT_KEY_RE = /^[a-z][a-z0-9_]*$/;
 /** The most parameters one Indicator line names. */
 const MAX_LINE_PARAMS = 50;
 
-function indicatorLineProblem(line: unknown, which: string): string | null {
+function indicatorLineProblem(line: unknown, which: string, depth = 1): string | null {
   if (!isObject(line)) return `A Price Alert's ${which} is an Indicator's line: { indicator, params, output }.`;
-  const { indicator, params, output } = line;
+  const { indicator, params, output, source } = line;
   if (typeof indicator !== "string" || indicator.length > 100 || !INDICATOR_KEY_RE.test(indicator)) return `A Price Alert's ${which} names a registered Indicator's key.`;
   if (typeof output !== "string" || output.length > 50 || !OUTPUT_KEY_RE.test(output)) return `A Price Alert's ${which} names one of its Indicator's outputs.`;
   if (params !== undefined) {
     if (!isObject(params) || Object.keys(params).length > MAX_LINE_PARAMS) return `A Price Alert's ${which}'s parameters are an object of numbers.`;
     if (!Object.values(params).every((v) => typeof v === "number" && Number.isFinite(v))) return `A Price Alert's ${which}'s parameters are numbers.`;
+  }
+  if (source !== undefined) {
+    if (depth >= MAX_CHAIN_LENGTH) return `A Price Alert's ${which}'s sources go at most ${MAX_CHAIN_LENGTH - 1} deep.`;
+    return indicatorLineProblem(source, `${which}'s source`, depth + 1);
   }
   return null;
 }
@@ -329,11 +337,12 @@ function indicatorTargetShapeProblem(target: Record<string, unknown>): string | 
   return null;
 }
 
-/** A line's own fields, its parameters in key order. */
+/** A line's own fields, its parameters in key order, and its source's (#209) the same way. */
 const sortedLineRef = (line: IndicatorLineRef): IndicatorLineRef => ({
   indicator: line.indicator,
   params: Object.fromEntries(Object.entries(line.params ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
   output: line.output,
+  ...(line.source && { source: sortedLineRef(line.source) }),
 });
 
 /** Only a condition's own fields, each Indicator line's parameters in key order. */

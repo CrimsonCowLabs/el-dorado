@@ -9,7 +9,10 @@
 // refused rather than mended: a template is only ever saved from a chart. An Indicator that isn't
 // registered, or whose Plugin is switched off, is kept: applying the template leaves it out and
 // says so (routes/indicatorTemplates.ts answers why), and it is applied again once it is back.
+// A copy calculated from another's output (#209) names that copy in its `source`, which must be
+// another of the template's copies, along a chain of at most MAX_CHAIN_LENGTH, and never a cycle.
 import type Database from "better-sqlite3";
+import { MAX_CHAIN_LENGTH } from "./indicators/chain.js";
 import { USER_ID_COLUMN_DDL } from "./users.js";
 
 /** How one of a copy's outputs is drawn, where the User changed it from the Indicator's own. */
@@ -25,6 +28,8 @@ export interface TemplateIndicator {
   indicator: string;
   params: Record<string, number>;
   styles: Record<string, TemplateStyle>;
+  /** The copy, and which of its outputs, it is calculated from (#209), when not the price. */
+  source?: { copy: string; output: string };
 }
 
 /** What a template holds. */
@@ -101,7 +106,7 @@ function styleOf(raw: unknown): TemplateStyle | null {
 
 function copyOf(raw: unknown): TemplateIndicator | null {
   if (!isObject(raw)) return null;
-  const { id, indicator, params = {}, styles = {}, ...rest } = raw;
+  const { id, indicator, params = {}, styles = {}, source, ...rest } = raw;
   if (Object.keys(rest).length > 0 || typeof id !== "string" || !ID.test(id) || typeof indicator !== "string" || !ID.test(indicator)) return null;
   if (!isObject(params) || !isObject(styles)) return null;
   const paramEntries = Object.entries(params);
@@ -118,12 +123,30 @@ function copyOf(raw: unknown): TemplateIndicator | null {
     if (!KEY.test(key) || style === null) return null;
     keptStyles[key] = style;
   }
-  return { id, indicator, params: keptParams, styles: keptStyles };
+  if (source === undefined) return { id, indicator, params: keptParams, styles: keptStyles };
+  if (!isObject(source) || Object.keys(source).length !== 2 || typeof source.copy !== "string" || !ID.test(source.copy)) return null;
+  if (typeof source.output !== "string" || !KEY.test(source.output)) return null;
+  return { id, indicator, params: keptParams, styles: keptStyles, source: { copy: source.copy, output: source.output } };
+}
+
+/** Whether every copy's source (#209) is another of the copies, along a chain of at most
+ * MAX_CHAIN_LENGTH copies that never comes back to one it passed. */
+function sourcesHold(copies: readonly TemplateIndicator[]): boolean {
+  const byId = new Map(copies.map((c) => [c.id, c]));
+  return copies.every((copy) => {
+    const seen = new Set([copy.id]);
+    for (let at = copy.source; at; at = byId.get(at.copy)?.source) {
+      if (!byId.has(at.copy) || seen.has(at.copy) || seen.size >= MAX_CHAIN_LENGTH) return false;
+      seen.add(at.copy);
+    }
+    return true;
+  });
 }
 
 /**
  * What a template holds, checked, or null when it isn't that: one to TEMPLATE_INDICATORS_MAX
- * copies, each id once, and pane sizes above 0 for the price pane or the copies' own.
+ * copies, each id once, each source another of them (sourcesHold), and pane sizes above 0 for
+ * the price pane or the copies' own.
  */
 export function templateContentOf(raw: unknown): TemplateContent | null {
   if (!isObject(raw)) return null;
@@ -135,6 +158,7 @@ export function templateContentOf(raw: unknown): TemplateContent | null {
     if (copy === null || copies.some((c) => c.id === copy.id)) return null;
     copies.push(copy);
   }
+  if (!sourcesHold(copies)) return null;
   if (!isObject(paneSizes)) return null;
   const sizes: Record<string, number> = {};
   for (const [pane, size] of Object.entries(paneSizes)) {

@@ -1,8 +1,27 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { fillStyle, indicatorLabel, outputStyle, paramsOf, paramsProblem, paramValueProblem, type ShownIndicator } from "../../lib/chartIndicators";
-import { INDICATOR_WIDTHS, MAX_CHART_INDICATORS, type ChartIndicator, type IndicatorChange, type IndicatorWidth } from "../../lib/chartState";
+import {
+  fillStyle,
+  indicatorLabel,
+  outputLabel,
+  outputStyle,
+  paneOf,
+  paramsOf,
+  paramsProblem,
+  paramValueProblem,
+  shownIndicators,
+  type ShownIndicator,
+} from "../../lib/chartIndicators";
+import {
+  canReadFrom,
+  dependantsOf,
+  INDICATOR_WIDTHS,
+  MAX_CHART_INDICATORS,
+  type ChartIndicator,
+  type IndicatorChange,
+  type IndicatorWidth,
+} from "../../lib/chartState";
 import type { IndicatorInfo, IndicatorParameterInfo } from "../../lib/indicatorsApi";
 import type { TemplateContent } from "../../lib/indicatorTemplates";
 import ChartIndicatorTemplates from "./ChartIndicatorTemplates";
@@ -11,7 +30,9 @@ import ChartIndicatorTemplates from "./ChartIndicatorTemplates";
  * The chart's Indicators dialog (#162), under the Indicators button in the top bar: search the
  * registered Indicators (the core's, and each switched-on Plugin's) and add one, as many copies
  * as wanted; then edit each copy's parameters and colours, or remove it, or put a Price Alert on
- * it (#171), which opens the chart's alerts menu with a new alert on its line. Under them, the
+ * it (#171), which opens the chart's alerts menu with a new alert on its line. A copy's Source
+ * (#209) is the price or another copy's output (an SMA of the RSI); removing a copy others read
+ * asks first, naming them, and removes them with it, as they can't be calculated without it. Under them, the
  * User's Indicator templates (#208): the chart's Indicators saved by name, and applied to it. A click elsewhere or
  * Escape closes it; Escape then goes no further, so it doesn't also restore a maximized chart.
  */
@@ -44,6 +65,8 @@ export default function ChartIndicatorsDialog({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
+  /** The copy whose removal is waiting to be confirmed, as others read it (#209). */
+  const [confirming, setConfirming] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -66,7 +89,7 @@ export default function ChartIndicatorsDialog({
     };
   }, [open]);
 
-  const byKey = useMemo(() => new Map((infos ?? []).map((i) => [i.key, i])), [infos]);
+  const shownById = useMemo(() => new Map(shownIndicators(copies, infos).map((s) => [s.copy.id, s])), [copies, infos]);
   const found = useMemo(() => {
     const q = query.trim().toLowerCase();
     const all = infos ?? [];
@@ -122,9 +145,13 @@ export default function ChartIndicatorsDialog({
               <div className="chart-indicators-heading">On this chart</div>
               <ul className="chart-indicators-list" aria-label="On this chart">
                 {copies.map((copy) => {
-                  const info = byKey.get(copy.indicator);
-                  const shown = info ? { copy, info } : null;
+                  const shown = shownById.get(copy.id) ?? null;
                   const label = shown ? indicatorLabel(shown) : copy.indicator;
+                  const dependants = dependantsOf(copies, copy.id);
+                  const nameOf = (c: ChartIndicator) => {
+                    const s = shownById.get(c.id);
+                    return s ? indicatorLabel(s) : c.indicator;
+                  };
                   return (
                     <li key={copy.id} className="chart-indicators-copy">
                       <div className="chart-indicators-row">
@@ -154,17 +181,50 @@ export default function ChartIndicatorsDialog({
                             title={`A Price Alert on ${label}, checked by the server`}
                             onClick={() => {
                               setOpen(false);
-                              onAlert(copy.id, shown.info.placement === "price");
+                              onAlert(copy.id, paneOf(shown) === "price");
                             }}
                           >
                             Alert
                           </button>
                         )}
-                        <button type="button" className="chart-btn" aria-label={`Remove ${label}`} onClick={() => onRemove(copy.id)}>
+                        <button
+                          type="button"
+                          className="chart-btn"
+                          aria-label={`Remove ${label}`}
+                          onClick={() => (dependants.length > 0 ? setConfirming(copy.id) : onRemove(copy.id))}
+                        >
                           Remove
                         </button>
                       </div>
-                      {shown && editing === copy.id && <CopyEditor shown={shown} label={label} onChange={(c) => onChange(copy.id, c)} />}
+                      {confirming === copy.id && dependants.length > 0 && (
+                        <div className="chart-indicators-confirm" role="alertdialog" aria-label={`Remove ${label}?`}>
+                          <span>
+                            {dependants.map(nameOf).join(", ")} {dependants.length === 1 ? "is" : "are"} calculated from {label}: removing it
+                            removes {dependants.length === 1 ? "that" : "those"} too.
+                          </span>
+                          <button
+                            type="button"
+                            className="chart-btn"
+                            onClick={() => {
+                              setConfirming(null);
+                              onRemove(copy.id);
+                            }}
+                          >
+                            Remove {dependants.length + 1}
+                          </button>
+                          <button type="button" className="chart-btn" onClick={() => setConfirming(null)}>
+                            Cancel
+                          </button>
+                        </div>
+                      )}
+                      {shown && editing === copy.id && (
+                        <CopyEditor
+                          shown={shown}
+                          label={label}
+                          sources={[...shownById.values()].filter((s) => canReadFrom(copies, copy.id, s.copy.id))}
+                          onChange={(c) => onChange(copy.id, c)}
+                        />
+                      )}
                     </li>
                   );
                 })}
@@ -178,19 +238,49 @@ export default function ChartIndicatorsDialog({
   );
 }
 
-/** One copy's parameters, each output's colour and width, and each fill's colours (#163). */
+/** A Source choice's value: the copy's id and its output's key. */
+const sourceValue = (copy: string, output: string) => JSON.stringify([copy, output]);
+
+/** One copy's source (#209), parameters, each output's colour and width, and each fill's colours (#163). */
 function CopyEditor({
   shown,
   label,
+  sources,
   onChange,
 }: {
   shown: ShownIndicator;
   label: string;
+  /** The other copies it can be calculated from (canReadFrom), each output a choice. */
+  sources: readonly ShownIndicator[];
   onChange: (change: IndicatorChange) => void;
 }) {
   const params = paramsOf(shown);
+  const source = shown.copy.source;
   return (
     <div className="chart-indicators-editor" role="group" aria-label={`${label} settings`}>
+      <label className="chart-indicators-field">
+        <span>Source</span>
+        <select
+          className="chart-select"
+          aria-label="Source"
+          title="What it is calculated from: the price, or another Indicator's line on this chart"
+          value={source ? sourceValue(source.copy, source.output) : ""}
+          onChange={(e) => {
+            if (e.target.value === "") return onChange({ source: null });
+            const [copy, output] = JSON.parse(e.target.value) as [string, string];
+            onChange({ source: { copy, output } });
+          }}
+        >
+          <option value="">Price</option>
+          {sources.flatMap((s) =>
+            s.info.outputs.map((o) => (
+              <option key={sourceValue(s.copy.id, o.key)} value={sourceValue(s.copy.id, o.key)}>
+                {outputLabel(s, o.key)}
+              </option>
+            ))
+          )}
+        </select>
+      </label>
       {shown.info.parameters.map((p) => (
         <ParamInput
           key={p.key}

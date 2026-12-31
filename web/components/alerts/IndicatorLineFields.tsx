@@ -12,8 +12,8 @@ const textsOf = (params: Record<string, number>) => Object.fromEntries(Object.en
  * it crosses (`against`: a line or a level), picked from every registered Indicator's lines, with
  * that Indicator's parameters. A different Indicator starts at its defaults (the one it was saved
  * on, at its saved ones); another output of the same one keeps its parameters. A line on an Indicator that isn't listed now (its Plugin is
- * switched off) stays offered as it was saved, named as the server names it, with its parameters
- * as they were. What is typed in a parameter is kept as typed; the form says what's wrong with it.
+ * switched off), or read from another line (#209, "SMA 9 (RSI 14)"), stays offered as it was
+ * saved, named as the server names it, with its parameters as they were. What is typed in a parameter is kept as typed; the form says what's wrong with it.
  */
 export default function IndicatorLineFields<Plain extends "price" | "level">({
   label,
@@ -38,7 +38,8 @@ export default function IndicatorLineFields<Plain extends "price" | "level">({
   );
   const savedUnlisted = saved && !options.some((o) => o.key === lineOptionKey(saved.ref)) ? saved : null;
   const selected = typeof value === "object" ? lineOptionKey(value) : value;
-  const info: IndicatorInfo | undefined = typeof value === "object" ? options.find((o) => o.key === selected)?.info : undefined;
+  // A line read from another (#209) is offered as saved, its own Indicator's parameters editable.
+  const info: IndicatorInfo | undefined = typeof value === "object" ? options.find((o) => o.info.key === value.indicator)?.info : undefined;
 
   const pick = (key: string) => {
     if (key === plain.value) return onChange(plain.value);
@@ -56,6 +57,7 @@ export default function IndicatorLineFields<Plain extends "price" | "level">({
         ? saved.ref.params
         : Object.fromEntries(option.info.parameters.map((p) => [p.key, p.default]));
     if (!sameIndicator) setTexts(textsOf(params));
+    // A listed line is on the price: only the saved line is read from another (#209).
     onChange({ indicator: option.info.key, params, output: option.output });
   };
 

@@ -18,19 +18,15 @@
 //
 // An alert on a Plugin's Indicator waits while that Plugin is switched off: it is skipped, says
 // so ("paused: the example Plugin is switched off"), and is checked again once the Plugin is on.
+//
+// A line on an Indicator calculated from another's output (#209, an SMA of an RSI) keeps that
+// chain in its `source`, and is calculated as the chart calculates it (indicators/chain.ts): its
+// warmup the chain's lookbacks added up, and it waits while any Indicator along it can't be used.
 import type { IndicatorBar } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
 import type { ReadHistory } from "../indicators/forSymbol.js";
-import {
-  anchorIndex,
-  calculateIndicator,
-  IndicatorParamsError,
-  indicatorUnavailable,
-  lookbackOf,
-  resolveParams,
-  type IndicatorRegistry,
-  type RegisteredIndicator,
-} from "../indicators/registry.js";
+import { anchorIndex, IndicatorParamsError, indicatorUnavailable, resolveParams, type IndicatorRegistry } from "../indicators/registry.js";
+import { chainCalculator, chainLineName, chainLookback, chainOf, MAX_CHAIN_LENGTH } from "../indicators/chain.js";
 import { windowAt, type Sessions } from "../priceHistory.js";
 import { intervalWindow, isIntradayInterval, parseBarInterval, type BUILT_IN_BAR_INTERVALS } from "../barIntervals.js";
 import { barKey, barKeyOfBar, type AlertBarInterval, type AlertQuote, type IndicatorLineRef, type IndicatorTarget, type PriceAlertInput } from "./alerts.js";
@@ -115,7 +111,8 @@ export function linesOf(target: IndicatorTarget): IndicatorLineRef[] {
  * goes; nothing is deleted.
  */
 export function indicatorAlertPause(registry: IndicatorRegistry, target: IndicatorTarget): string | null {
-  for (const line of linesOf(target)) {
+  // Along each line's chain too (#209): its sources wait as it does.
+  for (const line of linesOf(target).flatMap((l) => chainOf(l) as IndicatorLineRef[])) {
     const entry = registry.find(line.indicator);
     if (entry?.enabled()) {
       // Kept before its Indicator refused these parameters (#174): it can't be checked until edited.
@@ -133,15 +130,10 @@ export function indicatorAlertPause(registry: IndicatorRegistry, target: Indicat
 }
 
 /** A line's name, as the chart's legend names its Indicator ("SMA 20"), with the output's label
- * when the Indicator has more than one ("MACD 12 26 9 Signal"). The key, when it isn't registered. */
+ * when the Indicator has more than one ("MACD 12 26 9 Signal"), and its source's in brackets
+ * (#209, "SMA 9 (RSI 14)"). The key, when it isn't registered. */
 export function indicatorLineName(registry: IndicatorRegistry, line: IndicatorLineRef): string {
-  const entry = registry.find(line.indicator);
-  if (!entry) return line.indicator;
-  const { definition } = entry;
-  const params = definition.parameters.map((p) => line.params[p.key] ?? p.default);
-  const name = [definition.shortName ?? definition.name, ...params].join(" ");
-  const output = definition.outputs.find((o) => o.key === line.output);
-  return definition.outputs.length > 1 && output ? `${name} ${output.label}` : name;
+  return chainLineName(registry, line);
 }
 
 /**
@@ -151,19 +143,26 @@ export function indicatorLineName(registry: IndicatorRegistry, line: IndicatorLi
  * set even if a default changes. An error, saying what is wrong, otherwise.
  */
 export function resolveIndicatorTarget(registry: IndicatorRegistry, target: IndicatorTarget): { target: IndicatorTarget } | { error: string } {
-  const resolve = (line: IndicatorLineRef): IndicatorLineRef | string => {
+  const resolve = (line: IndicatorLineRef, depth = 1): IndicatorLineRef | string => {
     const entry = registry.find(line.indicator);
     if (!entry) return `There's no Indicator "${line.indicator}".`;
     const { definition } = entry;
     if (!definition.outputs.some((o) => o.key === line.output)) {
       return `${definition.name} has no output "${line.output}": it has ${definition.outputs.map((o) => o.key).join(", ")}.`;
     }
+    let params: Record<string, number>;
     try {
-      return { indicator: line.indicator, params: resolveParams(definition, line.params), output: line.output };
+      params = resolveParams(definition, line.params);
     } catch (err) {
       if (err instanceof IndicatorParamsError) return `${definition.name}: ${err.message}.`;
       throw err;
     }
+    if (!line.source) return { indicator: line.indicator, params, output: line.output };
+    // Its source's chain (#209), resolved the same way.
+    if (depth >= MAX_CHAIN_LENGTH) return `${definition.name}'s sources go at most ${MAX_CHAIN_LENGTH - 1} deep.`;
+    const source = resolve(line.source, depth + 1);
+    if (typeof source === "string") return source;
+    return { indicator: line.indicator, params, output: line.output, source };
   };
   const of = target.of === "price" ? "price" : resolve(target.of);
   if (typeof of === "string" && of !== "price") return { error: of };
@@ -196,8 +195,7 @@ type SeriesAlert = Pick<PriceAlertInput, "interval" | "sessions"> & { symbol: st
  * when it is switched off) or whose bars can't be read.
  */
 export function indicatorAlertCalculator(deps: IndicatorAlertDeps) {
-  const bars = new Map<string, Promise<{ bars: IndicatorBar[]; anchor: number }>>();
-  const values = new Map<string, Promise<Record<string, (number | null)[]>>>();
+  const bars = new Map<string, Promise<{ bars: IndicatorBar[]; anchor: number; calculate: ReturnType<typeof chainCalculator> }>>();
   const memoized = <T>(cache: Map<string, Promise<T>>, key: string, make: () => Promise<T>): Promise<T> => {
     let found = cache.get(key);
     if (!found) {
@@ -208,12 +206,12 @@ export function indicatorAlertCalculator(deps: IndicatorAlertDeps) {
   };
 
   return async function seriesOf(alert: SeriesAlert, quote: AlertQuote | null, now: number, allHours: boolean): Promise<IndicatorAlertSeries> {
-    const lines = linesOf(alert.target).map((line) => {
-      const entry: RegisteredIndicator | undefined = deps.registry.get(line.indicator);
-      if (!entry) throw new Error(`There's no Indicator "${line.indicator}", or its Plugin is switched off.`);
-      return { line, entry, params: resolveParams(entry.definition, line.params) };
-    });
-    const warmup = Math.max(0, ...lines.map((l) => lookbackOf(l.entry.definition, l.params)));
+    const lines = linesOf(alert.target);
+    for (const line of lines.flatMap((l) => chainOf(l))) {
+      if (!deps.registry.get(line.indicator)) throw new Error(`There's no Indicator "${line.indicator}", or its Plugin is switched off.`);
+    }
+    // A chain's lookbacks added up (#209).
+    const warmup = Math.max(0, ...lines.map((l) => chainLookback(deps.registry, l)));
     const window = alertWindow(alert.interval);
     const sessions = alertHistorySessions(alert);
     // The interval too: the live tick it is moved by goes by it.
@@ -222,13 +220,14 @@ export function indicatorAlertCalculator(deps: IndicatorAlertDeps) {
       const history = await deps.readHistory(alert.symbol, window, sessions, warmup);
       const read: IndicatorBar[] = history.candles.map((c) => ({ ...c, volume: c.volume ?? 0 }));
       const ticked = withLiveTick(read, quote, alert.interval, now, allHours);
-      return { bars: ticked, anchor: anchorIndex(ticked, history.windowStart) };
+      const anchor = anchorIndex(ticked, history.windowStart);
+      // Each chain calculated once over these bars, and each Indicator along it (chain.ts).
+      return { bars: ticked, anchor, calculate: chainCalculator(deps.registry, ticked, anchor) };
     });
-    const valuesOf = async ({ line, entry, params }: (typeof lines)[number]) => {
-      const key = `${barsKey}|${line.indicator}|${JSON.stringify(params)}`;
-      const calculated = await memoized(values, key, () => calculateIndicator(entry.definition, read.bars, params, read.anchor));
+    const valuesOf = async (line: IndicatorLineRef) => {
+      const calculated = await read.calculate(line);
       const series = calculated[line.output];
-      if (!series) throw new Error(`${entry.definition.name} has no output "${line.output}"`);
+      if (!series) throw new Error(`${deps.registry.get(line.indicator)?.definition.name ?? line.indicator} has no output "${line.output}"`);
       return series.slice(0, read.bars.length);
     };
     const [first, second] = await Promise.all(lines.map(valuesOf));

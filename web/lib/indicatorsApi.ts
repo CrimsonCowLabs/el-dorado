@@ -57,8 +57,9 @@ export type IndicatorInfo = {
   fills?: IndicatorFillInfo[];
 };
 
-/** One Indicator a request names, with its parameters. */
-export type IndicatorSpec = { indicator: string; params: Record<string, number> };
+/** One Indicator a request names, with its parameters, and the other Indicator's output it is
+ * calculated from when it isn't the price (#209), which the server calculates first. */
+export type IndicatorSpec = { indicator: string; params: Record<string, number>; source?: IndicatorSpec & { output: string } };
 
 /** One Indicator's answer: each output's values, one per bar posted and any past the last bar
  * (Ichimoku's cloud, #163), or why it has none. */

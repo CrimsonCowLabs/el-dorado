@@ -15,7 +15,9 @@ import type { IndicatorInfo } from "./indicatorsApi";
  * the template's after them with its pane's size, unless the chart already shows that Indicator
  * at the same parameters (whatever its colours): that one is kept as it is on the chart and named.
  * A copy whose id the chart has taken gets a new one. Past MAX_CHART_INDICATORS the rest are left
- * out and named.
+ * out and named. A copy calculated from another's output (#209) reads that copy as placed on the
+ * chart: by its new id, or the chart's own copy it matched; and is left out, named, when that one
+ * is. It matches one already on the chart only when that one reads the same.
  */
 
 /** What a template holds: a chart's copies, as its state keeps them, and its panes' sizes. */
@@ -83,29 +85,60 @@ export function applyTemplate(
   const indicators: ChartIndicator[] = mode === "replace" ? [] : [...chart.indicators];
   const paneSizes: Record<string, number> = mode === "replace" ? (template.paneSizes.price === undefined ? {} : { price: template.paneSizes.price }) : { ...chart.paneSizes };
   const sameParams = (a: Record<string, number>, b: Record<string, number>) => Object.keys(a).every((k) => a[k] === b[k]);
+  const byId = new Map(template.indicators.map((c) => [c.id, c]));
+  // What became of each of the template's copies, by its id: the id it has on the chart (its
+  // own, a new one, or the chart's copy it matched), or null when it was left out.
+  const placed = new Map<string, { id: string; label: string } | null>();
 
-  for (const copy of template.indicators) {
+  // A copy's source (#209) is placed first, so its reference can name the source's id on the
+  // chart; one whose source was left out is left out too, as it can't be calculated.
+  const place = (copy: ChartIndicator): { id: string; label: string } | null => {
+    if (placed.has(copy.id)) return placed.get(copy.id)!;
+    placed.set(copy.id, null); // a cycle: the server refuses a template with one
     const info = byKey.get(copy.indicator);
     if (!info) {
       const why = template.unavailable.find((u) => u.id === copy.id);
       leftOut.push(why ? `${why.name} (${why.reason})` : `${copy.indicator} (not available)`);
-      continue;
+      return null;
     }
-    const label = indicatorLabel({ copy, info });
+    const sourceCopy = copy.source && byId.get(copy.source.copy);
+    const from = sourceCopy ? place(sourceCopy) : null;
+    const base = indicatorLabel({ copy, info });
+    if (copy.source && !from) {
+      leftOut.push(`${base} (its source was left out)`);
+      return null;
+    }
+    const source = copy.source && from ? { copy: from.id, output: copy.source.output } : undefined;
+    const label = from && source ? `${base} (${from.label})` : base;
     const params = paramsOf({ copy, info });
-    if (mode === "add" && chart.indicators.some((c) => c.indicator === copy.indicator && sameParams(params, paramsOf({ copy: c, info })))) {
-      alreadyShown.push(label);
-      continue;
+    if (mode === "add") {
+      const same = chart.indicators.find(
+        (c) =>
+          c.indicator === copy.indicator &&
+          sameParams(params, paramsOf({ copy: c, info })) &&
+          (source ? c.source?.copy === source.copy && c.source.output === source.output : !c.source)
+      );
+      if (same) {
+        alreadyShown.push(label);
+        const kept = { id: same.id, label };
+        placed.set(copy.id, kept);
+        return kept;
+      }
     }
     if (indicators.length >= MAX_CHART_INDICATORS) {
       leftOut.push(`${label} (a chart shows at most ${MAX_CHART_INDICATORS} Indicators)`);
-      continue;
+      return null;
     }
     const id = indicators.some((c) => c.id === copy.id) ? newIndicatorId(copy.indicator, indicators) : copy.id;
-    indicators.push({ ...structuredClone(copy), id });
+    const { source: _, ...rest } = structuredClone(copy);
+    indicators.push({ ...rest, id, ...(source && { source }) });
     const size = template.paneSizes[copy.id];
     if (size !== undefined) paneSizes[id] = size;
-  }
+    const made = { id, label };
+    placed.set(copy.id, made);
+    return made;
+  };
+  for (const copy of template.indicators) place(copy);
   return { next: { indicators, paneSizes }, leftOut, alreadyShown };
 }
 

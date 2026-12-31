@@ -1,5 +1,5 @@
 import type { Candle } from "./api";
-import type { ChartIndicator, IndicatorWidth } from "./chartState";
+import { MAX_CHAIN_LENGTH, type ChartIndicator, type IndicatorWidth } from "./chartState";
 import type { IndicatorFillInfo, IndicatorInfo, IndicatorOutputInfo, IndicatorParameterInfo, IndicatorResult, IndicatorSpec } from "./indicatorsApi";
 import type { IndicatorLineChoice } from "./priceAlerts";
 
@@ -15,18 +15,39 @@ import type { IndicatorLineChoice } from "./priceAlerts";
  */
 export const MAX_WARMUP_BARS = 200;
 
-/** A saved copy whose Indicator is registered and usable now, with what it is. */
-export type ShownIndicator = { copy: ChartIndicator; info: IndicatorInfo };
+/** A saved copy whose Indicator is registered and usable now, with what it is, and, when it is
+ * calculated from another copy's output rather than the price (#209), that copy shown and the
+ * output's key. */
+export type ShownIndicator = { copy: ChartIndicator; info: IndicatorInfo; source?: { from: ShownIndicator; output: string } };
 
 /** The copies the chart can draw now, in their order; one whose Indicator isn't listed (its Plugin
- * is switched off) is left out until it is. */
+ * is switched off), or that reads (#209) one that can't be drawn, is left out until it can be. */
 export function shownIndicators(copies: readonly ChartIndicator[], infos: readonly IndicatorInfo[] | undefined): ShownIndicator[] {
   if (!infos) return [];
   const byKey = new Map(infos.map((i) => [i.key, i]));
-  return copies.flatMap((copy) => {
+  const byId = new Map(copies.map((c) => [c.id, c]));
+  const made = new Map<string, ShownIndicator | null>();
+  const show = (copy: ChartIndicator, depth: number): ShownIndicator | null => {
+    if (made.has(copy.id)) return made.get(copy.id)!;
+    made.set(copy.id, null); // a cycle (never saved: chartState.ts drops one) shows nothing
     const info = byKey.get(copy.indicator);
-    return info ? [{ copy, info }] : [];
-  });
+    let shown: ShownIndicator | null = info ? { copy, info } : null;
+    if (shown && copy.source) {
+      const sourceCopy = byId.get(copy.source.copy);
+      const from = sourceCopy && depth < MAX_CHAIN_LENGTH ? show(sourceCopy, depth + 1) : null;
+      shown = from ? { ...shown, source: { from, output: copy.source.output } } : null;
+    }
+    made.set(copy.id, shown);
+    return shown;
+  };
+  return copies.flatMap((copy) => show(copy, 1) ?? []);
+}
+
+/** The pane a copy is drawn in: its own for a pane Indicator; else its source's (#209: an SMA of
+ * an RSI is drawn in the RSI's pane, on its scale), or over the price, `price`. */
+export function paneOf(shown: ShownIndicator): string {
+  if (shown.info.placement === "pane") return shown.copy.id;
+  return shown.source ? paneOf(shown.source.from) : "price";
 }
 
 /** A copy's parameters: its own, else the Indicator's defaults (for every parameter it declares). */
@@ -69,22 +90,48 @@ export function resolvedParamsProblem(info: IndicatorInfo, params: Readonly<Reco
   return paramsProblem(info, full);
 }
 
+/** What to ask the server for to calculate one shown copy: its Indicator and parameters, and the
+ * chain of copies it reads (#209), each nested as its `source`, so the server calculates it in order. */
+export function indicatorSpec(shown: ShownIndicator): IndicatorSpec {
+  const spec: IndicatorSpec = { indicator: shown.info.key, params: paramsOf(shown) };
+  if (shown.source) spec.source = { ...indicatorSpec(shown.source.from), output: shown.source.output };
+  return spec;
+}
+
 /** What to ask the server for, one per shown copy, in order. */
 export function indicatorSpecs(shown: readonly ShownIndicator[]): IndicatorSpec[] {
-  return shown.map((s) => ({ indicator: s.info.key, params: paramsOf(s) }));
+  return shown.map(indicatorSpec);
 }
 
 /** What to ask the server's lookback for: every saved copy, registered or not (the server skips
- * one it can't use), so the warmup needn't wait for the list of Indicators. */
+ * one it can't use), so the warmup needn't wait for the list of Indicators; each with the chain
+ * it reads (#209), whose lookbacks the server adds up. */
 export function lookbackSpecs(copies: readonly ChartIndicator[]): IndicatorSpec[] {
-  return copies.map((c) => ({ indicator: c.indicator, params: c.params }));
+  const byId = new Map(copies.map((c) => [c.id, c]));
+  const specOf = (copy: ChartIndicator, depth: number): IndicatorSpec => {
+    const spec: IndicatorSpec = { indicator: copy.indicator, params: copy.params };
+    const from = copy.source && byId.get(copy.source.copy);
+    if (from && depth < MAX_CHAIN_LENGTH) spec.source = { ...specOf(from, depth + 1), output: copy.source!.output };
+    return spec;
+  };
+  return copies.map((c) => specOf(c, 1));
 }
 
-/** A copy's name in the legend and the dialog: its short name, then its parameters, "SMA 20". */
+/** A copy's name in the legend and the dialog: its short name, then its parameters, "SMA 20";
+ * and what it reads (#209) in brackets, "SMA 9 (RSI 14)", as the server names an alert's line. */
 export function indicatorLabel(shown: ShownIndicator): string {
   const params = paramsOf(shown);
   const values = shown.info.parameters.map((p) => String(params[p.key]));
-  return [shown.info.shortName, ...values].join(" ");
+  const name = [shown.info.shortName, ...values].join(" ");
+  return shown.source ? `${name} (${outputLabel(shown.source.from, shown.source.output)})` : name;
+}
+
+/** One output of a copy, as the legend names the copy, with the output's label when it has more
+ * than one ("MACD 12 26 9 Signal"). */
+export function outputLabel(shown: ShownIndicator, output: string): string {
+  const label = indicatorLabel(shown);
+  const o = shown.info.outputs.find((x) => x.key === output);
+  return shown.info.outputs.length > 1 && o ? `${label} ${o.label}` : label;
 }
 
 /** How one output of a copy is drawn: the User's style over the Indicator's own. */
@@ -253,16 +300,16 @@ export function indicatorLineChoices(
   lastTime: number | null
 ): IndicatorLineChoice[] {
   return shown.flatMap((s) => {
-    const label = indicatorLabel(s);
-    const params = paramsOf(s);
+    const spec = indicatorSpec(s);
     const copyValues = values?.get(s.copy.id);
     return s.info.outputs.map((o) => {
       const last = copyValues && "outputs" in copyValues && lastTime !== null ? (copyValues.outputs[o.key]?.get(lastTime) ?? null) : null;
       return {
         key: `${s.copy.id}:${o.key}`,
         copyId: s.copy.id,
-        ref: { indicator: s.info.key, params, output: o.key },
-        label: s.info.outputs.length > 1 ? `${label} ${o.label}` : label,
+        // With the chain it reads (#209), so the server calculates the line the chart draws.
+        ref: { ...spec, output: o.key },
+        label: outputLabel(s, o.key),
         last,
       };
     });

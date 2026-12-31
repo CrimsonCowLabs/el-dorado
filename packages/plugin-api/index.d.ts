@@ -704,7 +704,10 @@ export interface IndicatorBar {
 /** What `calculate` is given. */
 export interface IndicatorCalculationInput {
   /** The bars, oldest first, all at one Bar Interval: the ones the chart draws and the warmup
-   * bars it loaded before them. */
+   * bars it loaded before them. When the User calculates the Indicator from another Indicator's
+   * output (#209, an SMA of an RSI), each is instead a bar where that output has a value, its
+   * open, high, low and close all that value and its volume the bar's own; the core leaves out
+   * the bars where it has none and gives this Indicator no value there. */
   bars: readonly IndicatorBar[];
   /** Every parameter's value, by key: the User's, within its bounds, or its default. */
   params: Readonly<Record<string, number>>;

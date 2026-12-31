@@ -3,7 +3,10 @@ import {
   activePreset,
   addCompare,
   addIndicator,
+  canReadFrom,
   CHART_WINDOWS,
+  dependantsOf,
+  MAX_CHAIN_LENGTH,
   COPY_COLORS,
   MAX_CHART_INDICATORS,
   MAX_CHART_OVERLAYS,
@@ -338,5 +341,47 @@ describe("a chart's chart type and volume profile (#169)", () => {
     expect(readChartState({ window: "1Y" }).backtestTrades).toBe(true);
     expect(readChartState({ backtestTrades: false }).backtestTrades).toBe(false);
     expect(readChartState({ backtestTrades: "no" }).backtestTrades).toBe(true);
+  });
+});
+
+describe("Indicators on Indicators (#209)", () => {
+  const c = (id: string, source?: string) => ({ id, indicator: "sma", params: {}, styles: {}, ...(source && { source: { copy: source, output: "sma" } }) });
+  const stateOf = (...indicators: ReturnType<typeof c>[]): ChartState => ({ ...DEFAULT_CHART_STATE, indicators, paneSizes: { a: 1, b: 2, c: 3 } });
+
+  it("reads a copy's source back, dropping one that isn't another copy, goes round in a cycle or is too deep", () => {
+    const read = (indicators: unknown[]) => readChartState({ ...DEFAULT_CHART_STATE, indicators }).indicators;
+    expect(read([c("a"), c("b", "a")])).toEqual([c("a"), c("b", "a")]);
+    expect(read([c("b", "gone"), c("x", "x")])).toEqual([c("b"), c("x")]);
+    // A cycle: the first copy it is found from goes back to the price.
+    expect(read([c("a", "b"), c("b", "a")])).toEqual([c("a"), c("b", "a")]);
+    const chain = Array.from({ length: MAX_CHAIN_LENGTH + 1 }, (_, i) => c(`s${i}`, i > 0 ? `s${i - 1}` : undefined));
+    const kept = read(chain);
+    expect(kept.slice(0, MAX_CHAIN_LENGTH)).toEqual(chain.slice(0, MAX_CHAIN_LENGTH));
+    expect(kept[MAX_CHAIN_LENGTH].source).toBeUndefined();
+    expect(read([{ ...c("a"), source: { copy: "b" } }, c("b")])[0].source).toBeUndefined();
+  });
+
+  it("sets a source only where it is another copy that makes no cycle and no chain too long", () => {
+    const state = stateOf(c("a"), c("b", "a"), c("c"));
+    expect(canReadFrom(state.indicators, "a", "b")).toBe(false);
+    expect(canReadFrom(state.indicators, "a", "a")).toBe(false);
+    expect(canReadFrom(state.indicators, "a", "gone")).toBe(false);
+    expect(canReadFrom(state.indicators, "c", "b")).toBe(true);
+    expect(updateIndicator(state, "a", { source: { copy: "b", output: "sma" } })).toBe(state);
+    const next = updateIndicator(state, "c", { source: { copy: "b", output: "sma" } });
+    expect(next.indicators[2]).toEqual(c("c", "b"));
+    expect(updateIndicator(next, "c", { source: null }).indicators[2]).toEqual(c("c"));
+    // A chain of four above a copy two deep would be six.
+    const long = stateOf(c("a"), c("b", "a"), c("x"), c("y", "x"), c("z", "y"), c("w", "z"));
+    expect(canReadFrom(long.indicators, "x", "b")).toBe(false);
+    expect(canReadFrom(long.indicators, "x", "a")).toBe(true);
+  });
+
+  it("removes a copy with every copy that reads it, directly or not, and their panes' sizes", () => {
+    const state = stateOf(c("a"), c("b", "a"), c("c", "b"), c("d"));
+    expect(dependantsOf(state.indicators, "a").map((x) => x.id)).toEqual(["b", "c"]);
+    const next = removeIndicator(state, "a");
+    expect(next.indicators).toEqual([c("d")]);
+    expect(next.paneSizes).toEqual({});
   });
 });

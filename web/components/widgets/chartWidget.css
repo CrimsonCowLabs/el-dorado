@@ -297,6 +297,18 @@
 .chart-widget .chart-indicators-problem {
   color: var(--cw-red);
 }
+/* Removing a copy others are calculated from (#209): what goes with it, and the two answers. */
+.chart-widget .chart-indicators-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border: 1px solid var(--cw-red);
+}
+.chart-widget .chart-indicators-confirm > span {
+  flex-basis: 100%;
+}
 /* Its templates (#208): a name to save the chart's Indicators under, then each template's row. */
 .chart-widget .chart-indicators-template-save {
   display: flex;

@@ -3,29 +3,25 @@
 // (indicators/registry.ts), so the chart and a Price Alert (#171) see the same values.
 //
 //   GET  /api/indicators            -> { indicators: [...] } every one usable now, without its code
-//   POST /api/indicators/lookback   { indicators: [{ indicator, params }] } -> { bars }
-//        the warmup bars the chart loads before its first drawn bar: the longest lookback
+//   POST /api/indicators/lookback   { indicators: [{ indicator, params, source? }] } -> { bars }
+//        the warmup bars the chart loads before its first drawn bar: the longest lookback, a
+//        chain's (#209) its lookbacks added up
 //   POST /api/indicators/calculate  { bars: [[time, open, high, low, close, volume], ...],
-//        anchor?: time, indicators: [{ indicator, params }] }
+//        anchor?: time, indicators: [{ indicator, params, source? }] }
 //        -> { results: [{ values: { <output>: [value | null, ...] } } | { error }] }, in order,
 //        one value per bar, and as many past the last as an Indicator's `ahead` asks (#163). `anchor` is the time of the Chart Window's first bar (VWAP's start).
 //        One Indicator that can't be calculated is an `error` in its place, never a failed request.
-//   GET  /api/indicators/:key/values?symbol=AAPL&range=6M[&interval=][&sessions=][&params={}]
+//        `source` (#209, indicators/chain.ts) is another Indicator's output it is calculated from,
+//        `{ indicator, params, output, source? }`, calculated first; each is calculated once.
+//   GET  /api/indicators/:key/values?symbol=AAPL&range=6M[&interval=][&sessions=][&params={}][&source={}]
 //        -> { bars: [...], values: {...} } over the Chart Window's own bars, read on the server
 import express, { Router, type Express } from "express";
 import type { IndicatorBar } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { requireApiKey } from "../auth.js";
 import { priceHistory, windowAt } from "../priceHistory.js";
 import { calculateForSymbol, IndicatorUnavailableError, type ReadHistory } from "../indicators/forSymbol.js";
-import {
-  anchorIndex,
-  calculateIndicator,
-  IndicatorParamsError,
-  lookbackOf,
-  resolveParams,
-  type IndicatorRegistry,
-  type RegisteredIndicator,
-} from "../indicators/registry.js";
+import { anchorIndex, IndicatorParamsError, type IndicatorRegistry, type RegisteredIndicator } from "../indicators/registry.js";
+import { chainCalculator, chainLookback, chainShapeProblem, type IndicatorChainSpec, type IndicatorSourceSpec } from "../indicators/chain.js";
 
 /** The most bars one calculation takes: a chart scrolled back a long way holds a few thousand. */
 export const MAX_CALCULATE_BARS = 20_000;
@@ -47,14 +43,15 @@ export function describeIndicator({ key, pluginId, definition }: RegisteredIndic
   };
 }
 
-type Spec = { indicator: string; params?: unknown };
+type Spec = IndicatorChainSpec;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** The `indicators` of a request body, or null when it isn't a list of `{ indicator, params }`. */
+/** The `indicators` of a request body, or null when it isn't a list of `{ indicator, params,
+ * source? }`, each source a chain's (chainShapeProblem). */
 function readSpecs(raw: unknown): Spec[] | null {
   if (!Array.isArray(raw) || raw.length > MAX_INDICATORS_PER_REQUEST) return null;
-  if (!raw.every((s) => isObject(s) && typeof s.indicator === "string")) return null;
+  if (!raw.every((s) => isObject(s) && typeof s.indicator === "string" && chainShapeProblem(s) === null)) return null;
   return raw as Spec[];
 }
 
@@ -83,15 +80,14 @@ export function indicatorsRouter(registry: IndicatorRegistry, readHistory: ReadH
 
   router.post("/lookback", (req, res) => {
     const specs = readSpecs(req.body?.indicators);
-    if (!specs) return res.status(400).json({ error: `Send indicators: a list of up to ${MAX_INDICATORS_PER_REQUEST} { indicator, params }.` });
+    if (!specs) return res.status(400).json({ error: `Send indicators: a list of up to ${MAX_INDICATORS_PER_REQUEST} { indicator, params, source? }.` });
     let bars = 0;
     for (const spec of specs) {
-      const entry = registry.get(spec.indicator);
-      if (!entry) continue; // one that can't be drawn needs no warmup bars
       try {
-        bars = Math.max(bars, lookbackOf(entry.definition, resolveParams(entry.definition, spec.params)));
+        bars = Math.max(bars, chainLookback(registry, spec));
       } catch {
-        // Its parameters are refused by /calculate too, which says why.
+        // One that can't be drawn needs no warmup bars; its parameters are refused by
+        // /calculate too, which says why.
       }
     }
     res.json({ bars });
@@ -99,20 +95,20 @@ export function indicatorsRouter(registry: IndicatorRegistry, readHistory: ReadH
 
   router.post("/calculate", async (req, res) => {
     const specs = readSpecs(req.body?.indicators);
-    if (!specs) return res.status(400).json({ error: `Send indicators: a list of up to ${MAX_INDICATORS_PER_REQUEST} { indicator, params }.` });
+    if (!specs) return res.status(400).json({ error: `Send indicators: a list of up to ${MAX_INDICATORS_PER_REQUEST} { indicator, params, source? }.` });
     const bars = readBars(req.body?.bars);
     if (!bars) {
       return res.status(400).json({ error: `Send bars: up to ${MAX_CALCULATE_BARS} rows of [time, open, high, low, close, volume].` });
     }
     const anchorTime: unknown = req.body?.anchor;
     const anchor = anchorIndex(bars, typeof anchorTime === "number" ? anchorTime : undefined);
+    // One calculator for the request, so a source the chart also shows is calculated once.
+    const calculate = chainCalculator(registry, bars, anchor);
     const results = await Promise.all(
       specs.map(async (spec) => {
-        const entry = registry.get(spec.indicator);
-        if (!entry) return { error: new IndicatorUnavailableError(spec.indicator).message };
+        if (!registry.get(spec.indicator)) return { error: new IndicatorUnavailableError(spec.indicator).message };
         try {
-          const params = resolveParams(entry.definition, spec.params);
-          return { values: await calculateIndicator(entry.definition, bars, params, anchor) };
+          return { values: await calculate(spec) };
         } catch (err) {
           return { error: message(err) };
         }
@@ -136,8 +132,25 @@ export function indicatorsRouter(registry: IndicatorRegistry, readHistory: ReadH
     } catch {
       return res.status(400).json({ error: "params must be a JSON object of parameter values." });
     }
+    let source: unknown;
     try {
-      res.json(await calculateForSymbol(registry, readHistory, { symbol, window, sessions, indicator: req.params.key, params: isObject(params) ? params : {} }));
+      source = req.query.source === undefined ? undefined : JSON.parse(String(req.query.source));
+    } catch {
+      return res.status(400).json({ error: "source must be a JSON object: { indicator, params, output }." });
+    }
+    const problem = source === undefined ? null : chainShapeProblem({ source });
+    if (problem) return res.status(400).json({ error: problem });
+    try {
+      res.json(
+        await calculateForSymbol(registry, readHistory, {
+          symbol,
+          window,
+          sessions,
+          indicator: req.params.key,
+          params: isObject(params) ? params : {},
+          ...(source !== undefined && { source: source as IndicatorSourceSpec }),
+        })
+      );
     } catch (err) {
       if (err instanceof IndicatorUnavailableError) return res.status(404).json({ error: err.message });
       if (err instanceof IndicatorParamsError) return res.status(400).json({ error: err.message });
