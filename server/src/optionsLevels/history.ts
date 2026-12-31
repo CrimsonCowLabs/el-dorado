@@ -9,6 +9,7 @@
 // up afterwards from a later chain. The runs table is the job's record of each trading day it tried,
 // so a restart neither snapshots a day twice nor forgets the tries it has left.
 import type Database from "better-sqlite3";
+import { MAX_OVERLAY_HISTORY_POINTS } from "../chartOverlays/registry.js";
 import { USER_ID_COLUMN_DDL } from "../users.js";
 
 /** One User's Options Levels for one symbol on one trading day, each level null where it couldn't be worked out. */
@@ -31,6 +32,9 @@ export interface OptionsLevelsSnapshot {
   delayed: boolean;
 }
 
+/** What the snapshot job works out for a symbol, the same for every User who watches it. */
+export type OptionsLevelsValues = Omit<OptionsLevelsSnapshot, "userId" | "symbol" | "date">;
+
 /** The job's record of a trading day it tried. */
 export interface SnapshotRun {
   date: string;
@@ -40,6 +44,7 @@ export interface SnapshotRun {
 }
 
 export const OPTIONS_LEVELS_SNAPSHOTS_TABLE = "options_levels_snapshots";
+const RUNS_TABLE = "options_levels_snapshot_runs";
 
 const TABLES_SQL = `
 CREATE TABLE IF NOT EXISTS ${OPTIONS_LEVELS_SNAPSHOTS_TABLE} (
@@ -59,7 +64,7 @@ CREATE TABLE IF NOT EXISTS ${OPTIONS_LEVELS_SNAPSHOTS_TABLE} (
   created_at TEXT NOT NULL,
   UNIQUE (user_id, symbol, date)
 );
-CREATE TABLE IF NOT EXISTS options_levels_snapshot_runs (
+CREATE TABLE IF NOT EXISTS ${RUNS_TABLE} (
   date TEXT PRIMARY KEY,
   attempts INTEGER NOT NULL,
   last_attempt_at TEXT NOT NULL,
@@ -67,8 +72,8 @@ CREATE TABLE IF NOT EXISTS options_levels_snapshot_runs (
 );
 `;
 
-/** The most past days a symbol's history answers, the latest. */
-export const MAX_HISTORY_DAYS = 1000;
+/** The most past days a symbol's history answers, the latest: as many as a Chart Overlay's history line may have (MAX_OVERLAY_HISTORY_POINTS). */
+export const MAX_HISTORY_DAYS = MAX_OVERLAY_HISTORY_POINTS;
 
 export interface OptionsLevelsHistoryStore {
   /** Stores a day's snapshot, unless the User already has one for that symbol and day: a stored one is never rewritten. */
@@ -126,15 +131,15 @@ export function openOptionsLevelsHistoryStore(db: Database.Database): OptionsLev
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
   const onDate = db.prepare(`SELECT user_id, symbol FROM ${OPTIONS_LEVELS_SNAPSHOTS_TABLE} WHERE date = ?`);
-  const before = db.prepare(
+  const selectBefore = db.prepare(
     `SELECT * FROM (SELECT * FROM ${OPTIONS_LEVELS_SNAPSHOTS_TABLE} WHERE user_id = ? AND symbol = ? AND date < ? ORDER BY date DESC LIMIT ?) ORDER BY date`
   );
-  const getRun = db.prepare("SELECT * FROM options_levels_snapshot_runs WHERE date = ?");
+  const getRun = db.prepare(`SELECT * FROM ${RUNS_TABLE} WHERE date = ?`);
   const upsertRun = db.prepare(
-    `INSERT INTO options_levels_snapshot_runs (date, attempts, last_attempt_at) VALUES (?, 1, ?)
+    `INSERT INTO ${RUNS_TABLE} (date, attempts, last_attempt_at) VALUES (?, 1, ?)
      ON CONFLICT (date) DO UPDATE SET attempts = attempts + 1, last_attempt_at = excluded.last_attempt_at`
   );
-  const finish = db.prepare("UPDATE options_levels_snapshot_runs SET finished_at = ? WHERE date = ?");
+  const finish = db.prepare(`UPDATE ${RUNS_TABLE} SET finished_at = ? WHERE date = ?`);
   const run = (date: string) => {
     const row = getRun.get(date) as RunRow | undefined;
     return row ? runOf(row) : null;
@@ -144,7 +149,7 @@ export function openOptionsLevelsHistoryStore(db: Database.Database): OptionsLev
       insert.run(s.userId, s.symbol, s.date, s.expiry, s.underlyingPrice, s.maxPain, s.impliedMove, s.callWall, s.putWall, s.gammaFlip, s.source, s.delayed ? 1 : 0, at);
     },
     savedOn: (date) => new Set((onDate.all(date) as Array<{ user_id: number; symbol: string }>).map((r) => `${r.user_id}|${r.symbol}`)),
-    history: (userId, symbol, day) => (before.all(userId, symbol, day, MAX_HISTORY_DAYS) as Row[]).map(snapshotOf),
+    history: (userId, symbol, before) => (selectBefore.all(userId, symbol, before, MAX_HISTORY_DAYS) as Row[]).map(snapshotOf),
     run,
     recordAttempt(date, at) {
       upsertRun.run(date, at);

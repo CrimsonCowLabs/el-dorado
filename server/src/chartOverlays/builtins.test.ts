@@ -375,17 +375,19 @@ describe("Options Levels (#192)", () => {
     });
     const past = [day("2026-12-30"), day("2026-12-31", { maxPain: null, gammaFlip: null, underlyingPrice: 102 })];
 
+    // Each is drawn across the next trading day, the one it was known for: the 31st's across Monday
+    // 4 January, past New Year's Day.
     it("draws the User's snapshots before today as step lines, each day a point and a level not worked out a gap", async () => {
       const optionsLevelsHistory = vi.fn(async () => past);
       const levels = await optionsLevels(sources({ optionChain: byExpiry(), optionsLevelsHistory }), "AAPL", undefined, NOW);
       expect(optionsLevelsHistory).toHaveBeenCalledWith("AAPL", "2027-01-04");
       expect(levels.history).toEqual([
-        { part: "max-pain", color: MAX_PAIN_COLOR, points: [{ date: "2026-12-30", price: 98 }] },
-        { part: "implied-move", points: [{ date: "2026-12-30", price: 104 }, { date: "2026-12-31", price: 106 }] },
-        { part: "implied-move", points: [{ date: "2026-12-30", price: 96 }, { date: "2026-12-31", price: 98 }] },
-        { part: "call-wall", color: BUY_COLOR, points: [{ date: "2026-12-30", price: 110 }, { date: "2026-12-31", price: 110 }] },
-        { part: "put-wall", color: SELL_COLOR, points: [{ date: "2026-12-30", price: 90 }, { date: "2026-12-31", price: 90 }] },
-        { part: "gamma-flip", color: GAMMA_FLIP_COLOR, points: [{ date: "2026-12-30", price: 99 }] },
+        { part: "max-pain", color: MAX_PAIN_COLOR, points: [{ date: "2026-12-31", price: 98 }] },
+        { part: "implied-move", points: [{ date: "2026-12-31", price: 104 }, { date: "2027-01-04", price: 106 }] },
+        { part: "implied-move", points: [{ date: "2026-12-31", price: 96 }, { date: "2027-01-04", price: 98 }] },
+        { part: "call-wall", color: BUY_COLOR, points: [{ date: "2026-12-31", price: 110 }, { date: "2027-01-04", price: 110 }] },
+        { part: "put-wall", color: SELL_COLOR, points: [{ date: "2026-12-31", price: 90 }, { date: "2027-01-04", price: 90 }] },
+        { part: "gamma-flip", color: GAMMA_FLIP_COLOR, points: [{ date: "2026-12-31", price: 99 }] },
       ]);
     });
 
@@ -416,6 +418,12 @@ describe("Options Levels (#192)", () => {
         source: "nasdaq",
         delayed: true,
       });
+      // After the close on an expiry day a source may still serve that day's expiry as its nearest:
+      // the snapshot is of the next one.
+      const closed = vi.fn(async (_symbol: string, expiry?: string) => chain({ expirationDates: ["2027-01-04", "2027-01-08"], selectedDate: expiry ?? "2027-01-04" }));
+      expect((await optionsLevelsValues(sources({ optionChain: closed }), "AAPL", Date.parse("2027-01-04T21:45:00Z")))?.expiry).toBe("2027-01-08");
+      expect(closed.mock.calls[0]).toEqual(["AAPL", undefined]);
+      expect(closed.mock.calls[1]).toEqual(["AAPL", "2027-01-08"]);
       const none = chain({ expirationDates: [], selectedDate: null, calls: [], puts: [] });
       expect(await optionsLevelsValues(sources({ optionChain: async () => none }), "BRK.A", NOW)).toBeNull();
     });

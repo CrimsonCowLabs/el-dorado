@@ -1,7 +1,6 @@
 import Database from "better-sqlite3";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { OptionsLevelsValues } from "../chartOverlays/builtins.js";
-import { MAX_HISTORY_DAYS, openOptionsLevelsHistoryStore, type OptionsLevelsHistoryStore } from "./history.js";
+import { MAX_HISTORY_DAYS, openOptionsLevelsHistoryStore, type OptionsLevelsHistoryStore, type OptionsLevelsValues } from "./history.js";
 import { SNAPSHOT_MAX_ATTEMPTS, runSnapshots, snapshotDue, tickSnapshots, type SnapshotCalendar, type SnapshotDeps } from "./snapshotJob.js";
 
 // #195: the Options Levels snapshot after each close, with a fake clock and calendar, a real store

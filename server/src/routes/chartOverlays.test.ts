@@ -70,7 +70,8 @@ function withCore() {
     congressTrades: async () => [],
     optionChain,
     riskFreeRate: async () => 0.04,
-    // #195: the past days are the asking User's own snapshots; User 7 has one.
+    // #195: the past days are the asking User's own snapshots; User 7 has one, taken after the
+    // close of 29 December and so drawn across the 30th.
     optionsLevelsHistory: async (symbol) =>
       actingUserId() === 7
         ? [{ userId: 7, symbol, date: "2026-12-29", expiry: "2026-12-31", underlyingPrice: 100, maxPain: 95, impliedMove: 3, callWall: 110, putWall: 90, gammaFlip: null, source: "nasdaq", delayed: true }]
@@ -147,11 +148,11 @@ describe("GET /api/chart-overlays/:key/levels (#192)", () => {
         },
       ],
       history: [
-        { part: "max-pain", color: "#e040fb", points: [{ date: "2026-12-29", price: 95 }] },
-        { part: "implied-move", points: [{ date: "2026-12-29", price: 103 }] },
-        { part: "implied-move", points: [{ date: "2026-12-29", price: 97 }] },
-        { part: "call-wall", color: "#00c853", points: [{ date: "2026-12-29", price: 110 }] },
-        { part: "put-wall", color: "#ff3d3d", points: [{ date: "2026-12-29", price: 90 }] },
+        { part: "max-pain", color: "#e040fb", points: [{ date: "2026-12-30", price: 95 }] },
+        { part: "implied-move", points: [{ date: "2026-12-30", price: 103 }] },
+        { part: "implied-move", points: [{ date: "2026-12-30", price: 97 }] },
+        { part: "call-wall", color: "#00c853", points: [{ date: "2026-12-30", price: 110 }] },
+        { part: "put-wall", color: "#ff3d3d", points: [{ date: "2026-12-30", price: 90 }] },
       ],
       choices: ["2099-01-16", "2099-02-20"],
       choice: "2099-01-16",

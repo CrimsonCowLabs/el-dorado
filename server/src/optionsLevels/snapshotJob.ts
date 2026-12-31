@@ -1,7 +1,7 @@
 // The Options Levels snapshot job (#195, ADR-0029). Each trading day, SNAPSHOT_DELAY_MINUTES after
 // core's close by the market calendar (ADR-0012: a half day's early close, never a holiday or a
 // weekend), it works out the Options Levels of every symbol on any User's Watchlists, for its nearest
-// expiry, and stores them for each User whose Watchlists hold it (history.ts): the chart draws them
+// expiry still to come (not one that expired at today's close), and stores them for each User whose Watchlists hold it (history.ts): the chart draws them
 // as step lines behind the live levels. Market Data Sources are the server's, shared by every User
 // (a Broker's market data comes from the first Admin's credentials), so a symbol's levels are
 // worked out once and stored for each of its Users.
@@ -15,9 +15,8 @@
 // What it reads and writes comes in through SnapshotDeps, so its timing is tested with a fake clock
 // and calendar.
 import { coreHours, etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
-import type { OptionsLevelsValues } from "../chartOverlays/builtins.js";
 import { mapWithConcurrency } from "../concurrency.js";
-import type { OptionsLevelsHistoryStore } from "./history.js";
+import type { OptionsLevelsHistoryStore, OptionsLevelsValues } from "./history.js";
 
 /** How long after core's close the job runs, giving the chains' prices time to settle. */
 export const SNAPSHOT_DELAY_MINUTES = 45;

@@ -19,7 +19,8 @@ import type {
   ChartOverlayLevels,
   ChartOverlayNote,
 } from "@crimsoncowlabs/el-dorado-plugin-api";
-import type { OptionsLevelsSnapshot } from "../optionsLevels/history.js";
+import { tradingDaySessions } from "@crimsoncowlabs/el-dorado-market-calendar";
+import type { OptionsLevelsSnapshot, OptionsLevelsValues } from "../optionsLevels/history.js";
 import { gammaExposure, type GammaChain, type GammaRow } from "../optionsLevels/gamma.js";
 import { impliedMove, maxPain, openInterestByStrike } from "../optionsLevels/levels.js";
 import { defineChartOverlay, MAX_OVERLAY_HISTOGRAM_ROWS, type ChartOverlayRegistry } from "./registry.js";
@@ -381,8 +382,17 @@ export async function optionsLevels(sources: CoreOverlaySources, symbol: string,
   return { ...levels, history: historyLines(past, nearest) };
 }
 
+/** The trading day after a YYYY-MM-DD day, by the market calendar. */
+function nextTradingDay(day: string): string {
+  let next = addDays(day, 1);
+  for (let i = 0; i < 14 && tradingDaySessions(next) === null; i++) next = addDays(next, 1);
+  return next;
+}
+
 /**
- * The past days' step lines (#195), one per level, each day's snapshot a point. Max pain and the
+ * The past days' step lines (#195), one per level. A snapshot is taken after a day's close, so
+ * it is drawn across the next trading day, the one it was known for: never over bars from before
+ * it was taken. Max pain and the
  * implied move (its upper and lower edges, about the day's underlying price) were snapshotted for
  * that day's nearest expiry, so they are drawn only beside the nearest expiry's levels; the gamma
  * levels, summed over every expiry within 45 days, always are. A day with no snapshot, or whose
@@ -392,7 +402,7 @@ export function historyLines(past: readonly OptionsLevelsSnapshot[], nearest: bo
   const line = (part: string, value: (s: OptionsLevelsSnapshot) => number | null, color?: string): ChartOverlayHistoryLine[] => {
     const points = past.flatMap((s) => {
       const price = value(s);
-      return price === null ? [] : [{ date: s.date, price }];
+      return price === null ? [] : [{ date: nextTradingDay(s.date), price }];
     });
     return points.length === 0 ? [] : [{ part, ...(color !== undefined && { color }), points }];
   };
@@ -406,12 +416,17 @@ export function historyLines(past: readonly OptionsLevelsSnapshot[], nearest: bo
   ];
 }
 
-/** What the snapshot job stores of a symbol's Options Levels (#195): its nearest expiry's, or null when it lists no options. */
-export type OptionsLevelsValues = Omit<OptionsLevelsSnapshot, "userId" | "symbol" | "date">;
-
-/** The symbol's Options Levels for its nearest expiry now, as the snapshot job stores them (#195). */
+/**
+ * The symbol's Options Levels now, as the snapshot job stores them after the close (#195): for its
+ * nearest expiry still to come, not one that expired at today's close, which a source may still
+ * serve as its nearest; null when it lists no options.
+ */
 export async function optionsLevelsValues(sources: CoreOverlaySources, symbol: string, now = Date.now()): Promise<OptionsLevelsValues | null> {
-  const { levels, underlyingPrice } = await readOptionsLevels(sources, symbol, undefined, now);
+  const today = newYorkDay(now / 1000);
+  let { levels, underlyingPrice } = await readOptionsLevels(sources, symbol, undefined, now);
+  if (levels.choice === undefined) return null;
+  const ahead = [...(levels.choices ?? [])].filter((d) => d > today).sort()[0];
+  if (levels.choice <= today && ahead !== undefined) ({ levels, underlyingPrice } = await readOptionsLevels(sources, symbol, ahead, now));
   if (levels.choice === undefined) return null;
   const at = (part: string) => levels.lines.find((l) => l.part === part)?.price ?? null;
   return {
