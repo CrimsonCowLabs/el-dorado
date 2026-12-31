@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChartOverlayDefinition } from "@crimsoncowlabs/el-dorado-plugin-api";
-import { createChartOverlayRegistry, defineChartOverlay, MAX_OVERLAY_EVENTS, MAX_OVERLAY_HISTOGRAM_ROWS, MAX_OVERLAY_HISTOGRAMS, MAX_OVERLAY_LINES, overlayEvents, overlayLevels } from "./registry.js";
+import { createChartOverlayRegistry, defineChartOverlay, MAX_OVERLAY_EVENTS, MAX_OVERLAY_HISTOGRAM_ROWS, MAX_OVERLAY_HISTOGRAMS, MAX_OVERLAY_HISTORY_LINES, MAX_OVERLAY_HISTORY_POINTS, MAX_OVERLAY_LINES, overlayEvents, overlayLevels } from "./registry.js";
 
 // #164: the check every Chart Overlay passes, the core's and a Plugin's, and the check on the
 // events it answers. The loader's tests cover a bad definition failing its Plugin.
@@ -183,6 +183,7 @@ describe("a levels Chart Overlay", () => {
             rows: [{ price: 100, values: [1200, null] }, { price: 105, values: [0, 30] }],
           },
         ],
+        history: [{ part: "pivot", color: "#FF0000", points: [{ date: "2026-12-29", price: 101 }, { date: "2026-12-24", price: 99.5 }] }, { part: "range", points: [] }],
         choices: ["day", "week"],
         choice: "day",
         source: "nasdaq",
@@ -202,13 +203,14 @@ describe("a levels Chart Overlay", () => {
           rows: [{ price: 100, values: [1200, null] }, { price: 105, values: [0, 30] }],
         },
       ],
+      history: [{ part: "pivot", color: "#ff0000", points: [{ date: "2026-12-24", price: 99.5 }, { date: "2026-12-29", price: 101 }] }, { part: "range", points: [] }],
       choices: ["day", "week"],
       choice: "day",
       source: "nasdaq",
       delayed: true,
       notes: [{ part: "range", text: "Wide today" }, { part: ["pivot", "range"], text: "Both from the close" }, { text: "From the close" }],
     });
-    expect(await overlayLevels(answering({ lines: [] }), { symbol: "AAPL" })).toEqual({ lines: [], bands: [], histograms: [], choices: [], notes: [] });
+    expect(await overlayLevels(answering({ lines: [] }), { symbol: "AAPL" })).toEqual({ lines: [], bands: [], histograms: [], history: [], choices: [], notes: [] });
   });
 
   it.each([
@@ -232,6 +234,13 @@ describe("a levels Chart Overlay", () => {
     [histogram({ rows: [{ price: 1, values: [1] }, { price: 1, values: [2] }] }), /each have their own price/],
     [{ lines: [], histograms: Array.from({ length: MAX_OVERLAY_HISTOGRAMS + 1 }, () => ({ part: "range", title: "OI", series: [{ name: "C", color: "#ffb020" }], rows: [] })) }, /at most 5 histograms/],
     [histogram({ rows: Array.from({ length: MAX_OVERLAY_HISTOGRAM_ROWS + 1 }, (_, i) => ({ price: i, values: [1] })) }), /at most 1000 rows/],
+    [{ lines: [], history: [{ part: "other", points: [] }] }, /must name one of its parts/],
+    [{ lines: [], history: [{ part: "pivot", color: "red", points: [] }] }, /color must be #rrggbb/],
+    [{ lines: [], history: [{ part: "pivot", points: [{ date: "2026-02-30", price: 1 }] }] }, /\{ date: YYYY-MM-DD, price \}/],
+    [{ lines: [], history: [{ part: "pivot", points: [{ date: "2026-12-29", price: Number.NaN }] }] }, /\{ date: YYYY-MM-DD, price \}/],
+    [{ lines: [], history: [{ part: "pivot", points: [{ date: "2026-12-29", price: 1 }, { date: "2026-12-29", price: 2 }] }] }, /each have their own day/],
+    [{ lines: [], history: Array.from({ length: MAX_OVERLAY_HISTORY_LINES + 1 }, () => ({ part: "pivot", points: [] })) }, /at most 20 history lines/],
+    [{ lines: [], history: [{ part: "pivot", points: Array.from({ length: MAX_OVERLAY_HISTORY_POINTS + 1 }, (_, i) => ({ date: new Date(Date.UTC(2020, 0, 1 + i)).toISOString().slice(0, 10), price: 1 })) }] }, /at most 1000 points/],
     [{ lines: [], notes: ["a note"] }, /notes must each be \{ part\?, text \}/],
     [{ lines: [], notes: [{ part: "other", text: "X" }] }, /must name one of its parts/],
     [{ lines: [], notes: [{ part: ["pivot", "other"], text: "X" }] }, /must name one of its parts/],

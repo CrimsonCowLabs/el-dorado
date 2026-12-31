@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { BUY_COLOR, CALL_OPEN_INTEREST_COLOR, optionsLevels, PUT_OPEN_INTEREST_COLOR, registerCoreChartOverlays, SELL_COLOR, newYorkDay, type CoreOverlaySources, type OptionChain } from "./builtins.js";
+import type { OptionsLevelsSnapshot } from "../optionsLevels/history.js";
+import { BUY_COLOR, CALL_OPEN_INTEREST_COLOR, GAMMA_FLIP_COLOR, MAX_PAIN_COLOR, optionsLevels, optionsLevelsValues, PUT_OPEN_INTEREST_COLOR, registerCoreChartOverlays, SELL_COLOR, newYorkDay, type CoreOverlaySources, type OptionChain } from "./builtins.js";
 import { createChartOverlayRegistry, overlayEvents, overlayLevels } from "./registry.js";
 
 // #164: the core's Chart Overlays, from data the Free Core already fetches, given here as fakes.
@@ -11,6 +12,7 @@ const sources = (over: Partial<CoreOverlaySources> = {}): CoreOverlaySources => 
   congressTrades: async () => [],
   optionChain: async () => ({ underlyingPrice: null, expirationDates: [], selectedDate: null, calls: [], puts: [], source: "nasdaq", delayed: true }),
   riskFreeRate: async () => 0.04,
+  optionsLevelsHistory: async () => [],
   ...over,
 });
 
@@ -215,6 +217,7 @@ describe("Options Levels (#192)", () => {
           ],
         },
       ],
+      history: [],
       notes: [],
     });
     expect(optionChain.mock.calls).toEqual([
@@ -352,6 +355,70 @@ describe("Options Levels (#192)", () => {
     const levels = await optionsLevels(sources({ optionChain: async (symbol, expiry) => far(symbol, expiry ?? "2027-03-19") }), "AAPL", undefined, NOW);
     expect(levels.lines.map((l) => l.part)).toEqual(["max-pain"]);
     expect(levels.notes).toEqual([{ part: ["call-wall", "put-wall", "gamma-flip"], text: "Gamma exposure unavailable: AAPL has no expiry within 45 days." }]);
+  });
+
+  describe("past days (#195)", () => {
+    const day = (date: string, over: Partial<OptionsLevelsSnapshot> = {}): OptionsLevelsSnapshot => ({
+      userId: 1,
+      symbol: "AAPL",
+      date,
+      expiry: date,
+      underlyingPrice: 100,
+      maxPain: 98,
+      impliedMove: 4,
+      callWall: 110,
+      putWall: 90,
+      gammaFlip: 99,
+      source: "nasdaq",
+      delayed: true,
+      ...over,
+    });
+    const past = [day("2026-12-30"), day("2026-12-31", { maxPain: null, gammaFlip: null, underlyingPrice: 102 })];
+
+    it("draws the User's snapshots before today as step lines, each day a point and a level not worked out a gap", async () => {
+      const optionsLevelsHistory = vi.fn(async () => past);
+      const levels = await optionsLevels(sources({ optionChain: byExpiry(), optionsLevelsHistory }), "AAPL", undefined, NOW);
+      expect(optionsLevelsHistory).toHaveBeenCalledWith("AAPL", "2027-01-04");
+      expect(levels.history).toEqual([
+        { part: "max-pain", color: MAX_PAIN_COLOR, points: [{ date: "2026-12-30", price: 98 }] },
+        { part: "implied-move", points: [{ date: "2026-12-30", price: 104 }, { date: "2026-12-31", price: 106 }] },
+        { part: "implied-move", points: [{ date: "2026-12-30", price: 96 }, { date: "2026-12-31", price: 98 }] },
+        { part: "call-wall", color: BUY_COLOR, points: [{ date: "2026-12-30", price: 110 }, { date: "2026-12-31", price: 110 }] },
+        { part: "put-wall", color: SELL_COLOR, points: [{ date: "2026-12-30", price: 90 }, { date: "2026-12-31", price: 90 }] },
+        { part: "gamma-flip", color: GAMMA_FLIP_COLOR, points: [{ date: "2026-12-30", price: 99 }] },
+      ]);
+    });
+
+    it("draws max pain's and the implied move's only beside the nearest expiry, whose they are", async () => {
+      const optionsLevelsHistory = async () => past;
+      const later = await optionsLevels(sources({ optionChain: byExpiry(), optionsLevelsHistory }), "AAPL", "2027-01-15", NOW);
+      expect(later.history?.map((h) => h.part)).toEqual(["call-wall", "put-wall", "gamma-flip"]);
+      const nearest = await optionsLevels(sources({ optionChain: byExpiry(), optionsLevelsHistory }), "AAPL", "2027-01-08", NOW);
+      expect(nearest.history?.map((h) => h.part)).toEqual(["max-pain", "implied-move", "implied-move", "call-wall", "put-wall", "gamma-flip"]);
+    });
+
+    it("leaves out only the past days when they can't be read", async () => {
+      vi.spyOn(console, "warn").mockImplementationOnce(() => {});
+      const levels = await optionsLevels(sources({ optionChain: byExpiry(), optionsLevelsHistory: async () => Promise.reject(new Error("locked")) }), "AAPL", undefined, NOW);
+      expect(levels.history).toEqual([]);
+      expect(levels.lines).toHaveLength(4);
+    });
+
+    it("are snapshotted as the nearest expiry's levels, with the underlying price and source", async () => {
+      expect(await optionsLevelsValues(sources({ optionChain: byExpiry() }), "AAPL", NOW)).toEqual({
+        expiry: "2027-01-08",
+        underlyingPrice: 101,
+        maxPain: 100,
+        impliedMove: 5,
+        callWall: 105,
+        putWall: 100,
+        gammaFlip: expect.closeTo(103.3333, 4),
+        source: "nasdaq",
+        delayed: true,
+      });
+      const none = chain({ expirationDates: [], selectedDate: null, calls: [], puts: [] });
+      expect(await optionsLevelsValues(sources({ optionChain: async () => none }), "BRK.A", NOW)).toBeNull();
+    });
   });
 
   it("passes the registry's check", async () => {

@@ -152,7 +152,9 @@
 // parts (#193), shown while any of them is on, as the Options Levels' gamma exposure notes do.
 // Levels may also answer histograms (#194): bars out from the price pane's right edge, a row at
 // each price with a value per series, such as the Options Levels' open interest by strike, calls
-// and puts apart.
+// and puts apart. Levels may also answer their past days (`history`, #195): step lines behind the
+// live levels, a price per trading day, with a gap for a day that has none, as the Options Levels'
+// snapshots after each close are drawn.
 // 2.12.0 also makes a Market Data Source's `optionChains` a required member (#189, ADR-0029): every
 // source answers option chains, the core reads a symbol's chain for an expiry through the Market
 // Data Source order like any other market data, and Nasdaq and Yahoo are the free fallbacks after
@@ -919,6 +921,26 @@ export interface ChartOverlayHistogramRow {
 }
 
 /**
+ * A level's past days (#195), drawn as a step line behind the live levels: each day's price held
+ * across that day's bars, stepping to the next day's, with a gap for a day that has no point. It
+ * switches on and off with its part. Such as the Options Levels' max pain on each day it was
+ * snapshotted after the close.
+ */
+export interface ChartOverlayHistoryLine {
+  part: string;
+  /** `#rrggbb`, in place of the Overlay's `color`. */
+  color?: string;
+  /** At most 1,000, each day (YYYY-MM-DD, a New York trading day) once, in any order. */
+  points: readonly ChartOverlayHistoryPoint[];
+}
+
+/** One day of a history line: { date: "2026-12-29", price: 185 }. */
+export interface ChartOverlayHistoryPoint {
+  date: string;
+  price: number;
+}
+
+/**
  * A note on a Chart Overlay's levels: { part: "max-pain", text: "Max pain unavailable: no open interest." }.
  * It shows while its part is on; one about several parts names them all (`part: ["call-wall", "put-wall"]`,
  * #193) and shows once while any of them is on. One naming no part always shows.
@@ -936,6 +958,8 @@ export interface ChartOverlayLevels {
   bands?: readonly ChartOverlayBand[];
   /** At most 5 (#194). */
   histograms?: readonly ChartOverlayHistogram[];
+  /** At most 20 (#195): past days, drawn as step lines behind the lines and bands. */
+  history?: readonly ChartOverlayHistoryLine[];
   /** With `choiceName`: the values the User can pick for this symbol, at most 200, and the one answered for. */
   choices?: readonly string[];
   choice?: string;

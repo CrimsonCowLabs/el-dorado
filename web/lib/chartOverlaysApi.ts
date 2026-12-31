@@ -35,6 +35,8 @@ export type ChartOverlayLevels = {
    * price with a value per series (calls and puts), null where it isn't known.
    */
   histograms: Array<{ part: string; title: string; series: Array<{ name: string; color: string }>; rows: Array<{ price: number; values: Array<number | null> }> }>;
+  /** Past days (#195), each a step line of a price per trading day (YYYY-MM-DD), in day order, a day without one a gap. */
+  history: Array<{ part: string; color?: string; points: Array<{ date: string; price: number }> }>;
   /** The values its setting can take for this symbol, and the one answered for. */
   choices: string[];
   choice?: string;
@@ -84,5 +86,5 @@ export async function fetchOverlayLevels(key: string, symbol: string, choice?: s
   const query = new URLSearchParams({ symbol, ...(choice !== undefined && { choice }) });
   const body = (await json(await fetch(`/api/chart-overlays/${encodeURIComponent(key)}/levels?${query}`))) as Partial<ChartOverlayLevels>;
   if (!Array.isArray(body?.lines)) throw new Error("The server gave no levels.");
-  return { bands: [], histograms: [], choices: [], notes: [], ...body } as ChartOverlayLevels;
+  return { bands: [], histograms: [], history: [], choices: [], notes: [], ...body } as ChartOverlayLevels;
 }

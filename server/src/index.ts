@@ -15,7 +15,9 @@ import { openApiTokenStore } from "./apiTokens.js";
 import { afterUserDeleted, deleteUsersRows, startUsersData } from "./usersData.js";
 import { mountDrawingRoutes } from "./routes/drawings.js";
 import { mountChartOverlayRoutes } from "./routes/chartOverlays.js";
-import { chartOverlayRegistry } from "./chartOverlays/overlays.js";
+import { optionsLevelsValues } from "./chartOverlays/builtins.js";
+import { chartOverlayRegistry, liveOverlaySources, optionsLevelsHistoryStore } from "./chartOverlays/overlays.js";
+import { startOptionsLevelsSnapshots } from "./optionsLevels/snapshotJob.js";
 import { liveHistory, mountIndicatorRoutes } from "./routes/indicators.js";
 import { indicatorRegistry } from "./indicators/indicators.js";
 import { mountMarkerRoutes } from "./routes/markers.js";
@@ -363,3 +365,13 @@ startDailyValuations(liveDailyValuationDeps(watchlistStore));
 // ADR-0025: options that expired while the server was down are settled first, so the missed
 // days are backfilled without them. See optionExpiry.ts.
 void settleMissedExpirations().then(() => fillMissedValuations(liveBackfillDeps()));
+
+// #195: after each close, snapshots the Options Levels of every symbol on any User's Watchlists
+// for each User whose lists hold it, which the chart draws as past days behind the live levels.
+// A day the server missed stays a gap. See optionsLevels/snapshotJob.ts.
+startOptionsLevelsSnapshots({
+  store: optionsLevelsHistoryStore,
+  users: () =>
+    (db.prepare("SELECT id FROM users ORDER BY id").all() as Array<{ id: number }>).map(({ id }) => ({ userId: id, symbols: watchlistStore.symbols(id) })),
+  levels: (symbol) => optionsLevelsValues(liveOverlaySources, symbol),
+});

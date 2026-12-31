@@ -2,8 +2,11 @@
 // over the data the Free Core already fetches, each Plugin's added as its server entry loads
 // (plugins/startup.ts), read by routes/chartOverlays.ts. Each source is cached as the widgets that
 // show the same data cache it, under the same keys, so a chart and a widget share one fetch.
+// The Options Levels' history (#195) is read from terminal.db for the User whose chart asked.
 import { cached } from "../cache.js";
 import { db } from "../db.js";
+import { openOptionsLevelsHistoryStore } from "../optionsLevels/history.js";
+import { actingUserId } from "../plugins/actingUser.js";
 import * as nasdaq from "../providers/nasdaq.js";
 import * as secedgar from "../providers/secedgar.js";
 import * as tradingview from "../providers/tradingview.js";
@@ -12,6 +15,9 @@ import { registerCoreChartOverlays, type CoreOverlaySources } from "./builtins.j
 import { createChartOverlayRegistry } from "./registry.js";
 
 const HOUR = 3_600_000;
+
+/** The Options Levels snapshots the job after each close stores (#195), and the chart reads. */
+export const optionsLevelsHistoryStore = openOptionsLevelsHistoryStore(db);
 
 export const liveOverlaySources: CoreOverlaySources = {
   earningsReports: (symbol) => cached(`earnings-surprise:${symbol}`, HOUR, () => nasdaq.earningsSurprise(symbol)),
@@ -28,6 +34,11 @@ export const liveOverlaySources: CoreOverlaySources = {
   optionChain: (symbol, expiry) => getOptionChain(symbol, expiry),
   // FRED's 3-month T-bill rate, as the chain's delta uses it, or the same fallback when FRED is down.
   riskFreeRate: riskFreeRateOrDefault,
+  // The levels route runs as the User whose chart asked (routes/chartOverlays.ts).
+  optionsLevelsHistory: async (symbol, before) => {
+    const userId = actingUserId();
+    return userId === undefined ? [] : optionsLevelsHistoryStore.history(userId, symbol, before);
+  },
 };
 
 export const chartOverlayRegistry = createChartOverlayRegistry();

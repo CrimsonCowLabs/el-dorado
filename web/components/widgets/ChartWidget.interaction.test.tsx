@@ -182,6 +182,8 @@ const levelsAnswer = (choice: string | null) => ({
       ],
     },
   ],
+  // #195: max pain on the day of the second-last bar.
+  history: [{ part: "max-pain", color: "#e040fb", points: [{ date: new Date(bar(248).time * 1000).toISOString().slice(0, 10), price: 9.5 }] }],
   choices: ["2099-01-16", "2099-02-20"],
   choice: choice ?? "2099-01-16",
   source: choice ? "plugin:tastytrade" : "nasdaq",
@@ -1076,7 +1078,10 @@ describe("ChartWidget Options Levels (#192)", () => {
           ],
         },
       ],
+      history: [{ overlay: "options-levels", color: "#e040fb", points: [{ date: new Date(bar(248).time * 1000).toISOString().slice(0, 10), price: 9.5 }] }],
     });
+    // Its past day is a step across that day's bar, the second-last of the 50 drawn (past the warmup).
+    expect(levelsLayer()?.drawnSteps()).toEqual([{ color: "#e040fb", runs: [[{ from: 47.5, to: 48.5, price: 9.5 }]] }]);
     const legend = screen.getByTestId("chart-legend-levels");
     expect(legend.textContent).toContain("Open interest 2099-01-16CallsPuts");
     expect(legend.textContent).toContain("2099-01-16");
@@ -1094,6 +1099,7 @@ describe("ChartWidget Options Levels (#192)", () => {
     fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Max pain" }));
     expect(saved()).toMatchObject({ overlaySettings: { "options-levels": { off: ["max-pain"] } } });
     await waitFor(() => expect(levelsLayer()?.drawn().lines).toEqual([]));
+    expect(levelsLayer()?.drawnSteps()).toEqual([]);
     expect(levelsLayer()?.drawn().bands).toHaveLength(1);
     expect(screen.getByTestId("chart-legend-levels").textContent).not.toContain("Max pain");
     fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Open interest" }));

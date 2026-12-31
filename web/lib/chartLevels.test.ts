@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { drawnLevels, histogramBars, mergeLevels, type DrawnHistogram } from "./chartLevels";
+import { drawnLevels, histogramBars, historySteps, mergeLevels, type DrawnHistogram, type DrawnHistory } from "./chartLevels";
 import type { ChartOverlayLevels } from "./chartOverlaysApi";
 
 // #192: what a levels Chart Overlay, such as the Options Levels, draws.
@@ -18,6 +18,10 @@ const levels: ChartOverlayLevels = {
       ],
       rows: [{ price: 185, values: [1200, null] }],
     },
+  ],
+  history: [
+    { part: "max-pain", color: "#e040fb", points: [{ date: "2027-01-04", price: 180 }] },
+    { part: "implied-move", points: [{ date: "2027-01-04", price: 186 }] },
   ],
   choices: [],
   notes: [{ part: "max-pain", text: "Max pain counts 2 contracts as none open." }, { text: "From Nasdaq" }],
@@ -40,6 +44,10 @@ describe("drawnLevels", () => {
           rows: [{ price: 185, values: [1200, null] }],
         },
       ],
+      history: [
+        { overlay: "options-levels", color: "#e040fb", points: [{ date: "2027-01-04", price: 180 }] },
+        { overlay: "options-levels", color: "#26c6da", points: [{ date: "2027-01-04", price: 186 }] },
+      ],
     });
   });
 
@@ -47,6 +55,8 @@ describe("drawnLevels", () => {
     expect(drawnLevels(info, levels, ["max-pain"], 190)).toMatchObject({ lines: [], notes: ["From Nasdaq"] });
     expect(drawnLevels(info, levels, ["implied-move"], 190).bands).toEqual([]);
     expect(drawnLevels(info, levels, ["open-interest"], 190).histograms).toEqual([]);
+    // A part's past days switch with it (#195).
+    expect(drawnLevels(info, levels, ["max-pain"], 190).history.map((h) => h.color)).toEqual(["#26c6da"]);
   });
 
   it("shows a note naming several parts while any of them is on (#193)", () => {
@@ -66,6 +76,59 @@ describe("mergeLevels", () => {
     const b = drawnLevels({ key: "example:pivots", color: "#ffffff" }, { ...levels, bands: [] }, [], 190);
     expect(mergeLevels([a, b]).lines.map((l) => l.overlay)).toEqual(["options-levels", "example:pivots"]);
     expect(mergeLevels([a, b]).histograms.map((h) => h.overlay)).toEqual(["options-levels", "example:pivots"]);
+  });
+});
+
+describe("historySteps (#195)", () => {
+  const line = (points: DrawnHistory["points"]): DrawnHistory => ({ overlay: "options-levels", color: "#e040fb", points });
+  const utc = (day: string) => Date.parse(`${day}T00:00:00Z`) / 1000;
+  // Daily bars: Monday 4 January to Friday 8 January 2027.
+  const daily = ["2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07", "2027-01-08"].map(utc);
+
+  it("holds each day's price across its own daily bar, stepping to the next day's, a day without one a gap", () => {
+    const steps = historySteps([line([{ date: "2027-01-04", price: 100 }, { date: "2027-01-05", price: 102 }, { date: "2027-01-07", price: 101 }])], daily);
+    expect(steps).toEqual([
+      {
+        color: "#e040fb",
+        runs: [
+          [
+            { from: -0.5, to: 0.5, price: 100 },
+            { from: 0.5, to: 1.5, price: 102 },
+          ],
+          [{ from: 2.5, to: 3.5, price: 101 }],
+        ],
+      },
+    ]);
+  });
+
+  it("leaves out days before the first bar and lines with no day among the bars", () => {
+    expect(historySteps([line([{ date: "2026-12-31", price: 99 }])], daily)).toEqual([]);
+    expect(historySteps([line([{ date: "2026-12-31", price: 99 }, { date: "2027-01-08", price: 98 }])], daily)[0].runs).toEqual([[{ from: 3.5, to: 4.5, price: 98 }]]);
+    expect(historySteps([], daily)).toEqual([]);
+    expect(historySteps([line([{ date: "2027-01-04", price: 1 }])], [])).toEqual([]);
+  });
+
+  it("spans every bar of a New York day at an intraday interval", () => {
+    // Hourly bars from 14:30 UTC (09:30 New York) on two days.
+    const hours = (day: string) => [0, 1, 2].map((h) => Date.parse(`${day}T14:30:00Z`) / 1000 + h * 3600);
+    const steps = historySteps([line([{ date: "2027-01-04", price: 100 }, { date: "2027-01-05", price: 103 }])], [...hours("2027-01-04"), ...hours("2027-01-05")]);
+    expect(steps[0].runs).toEqual([
+      [
+        { from: -0.5, to: 2.5, price: 100 },
+        { from: 2.5, to: 5.5, price: 103 },
+      ],
+    ]);
+  });
+
+  it("draws a week's bar at the latest day's price in it at 1W", () => {
+    const weekly = ["2026-12-28", "2027-01-04", "2027-01-11"].map(utc);
+    const steps = historySteps([line([{ date: "2027-01-05", price: 100 }, { date: "2027-01-08", price: 104 }, { date: "2027-01-12", price: 103 }])], weekly);
+    expect(steps[0].runs).toEqual([
+      [
+        { from: 0.5, to: 1.5, price: 104 },
+        { from: 1.5, to: 2.5, price: 103 },
+      ],
+    ]);
   });
 });
 

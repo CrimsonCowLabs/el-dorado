@@ -1,16 +1,18 @@
 /**
  * What a levels Chart Overlay (#192), such as the Options Levels, draws on a chart: its lines at
- * their prices, its bands about the last close the chart shows, and its histograms out from the
- * right edge (#194), such as open interest by strike, of the parts switched on. A line or band is
- * in the Overlay's colour unless it names its own; a histogram's series each name theirs.
- * chartLevelsLayer.ts draws them.
+ * their prices, its bands about the last close the chart shows, its histograms out from the
+ * right edge (#194), such as open interest by strike, and its past days as step lines (#195), of
+ * the parts switched on. A line, band or history line is in the Overlay's colour unless it names
+ * its own; a histogram's series each name theirs. chartLevelsLayer.ts draws them.
  */
+import { barPeriods } from "./chartOverlays";
 import type { ChartOverlayInfo, ChartOverlayLevels } from "./chartOverlaysApi";
 
 export type DrawnLine = { overlay: string; price: number; title: string; color: string };
 export type DrawnBand = { overlay: string; from: number; to: number; title: string; color: string };
 export type DrawnHistogram = { overlay: string } & Omit<ChartOverlayLevels["histograms"][number], "part">;
-export type DrawnLevels = { lines: DrawnLine[]; bands: DrawnBand[]; histograms: DrawnHistogram[] };
+export type DrawnHistory = { overlay: string; color: string; points: Array<{ date: string; price: number }> };
+export type DrawnLevels = { lines: DrawnLine[]; bands: DrawnBand[]; histograms: DrawnHistogram[]; history: DrawnHistory[] };
 /** One Overlay's levels as drawn, with the notes of its parts that are on, for its legend row. */
 export type OverlayDrawnLevels = DrawnLevels & { notes: string[] };
 
@@ -25,6 +27,7 @@ export function drawnLevels(info: Pick<ChartOverlayInfo, "key" | "color">, level
     notes: levels.notes.filter((n) => n.part === undefined || (Array.isArray(n.part) ? n.part.some(on) : on(n.part))).map((n) => n.text),
     lines: levels.lines.filter((l) => on(l.part)).map((l) => ({ overlay: info.key, price: l.price, title: l.title, color: l.color ?? info.color })),
     histograms: levels.histograms.filter((h) => on(h.part)).map(({ part: _part, ...h }) => ({ overlay: info.key, ...h })),
+    history: levels.history.filter((h) => on(h.part)).map((h) => ({ overlay: info.key, color: h.color ?? info.color, points: h.points })),
     bands:
       lastClose === null || !Number.isFinite(lastClose)
         ? []
@@ -36,7 +39,53 @@ export function drawnLevels(info: Pick<ChartOverlayInfo, "key" | "color">, level
 
 /** Every shown Overlay's levels together, in the order they were turned on. */
 export function mergeLevels(all: readonly OverlayDrawnLevels[]): DrawnLevels {
-  return { lines: all.flatMap((l) => l.lines), bands: all.flatMap((l) => l.bands), histograms: all.flatMap((l) => l.histograms) };
+  return {
+    lines: all.flatMap((l) => l.lines),
+    bands: all.flatMap((l) => l.bands),
+    histograms: all.flatMap((l) => l.histograms),
+    history: all.flatMap((l) => l.history),
+  };
+}
+
+/** One day's step of a history line, across its bars' logical indices `from` to `to` (each bar's edges, half a bar either side). */
+export type HistoryStep = { from: number; to: number; price: number };
+/** A history line as drawn: its runs of steps on bars next to each other, a gap between runs. */
+export type DrawnSteps = { color: string; runs: HistoryStep[][] };
+
+/**
+ * Where each history line's days fall among the drawn bars (`times`, ascending), as step lines:
+ * each day's price held across the bars of that day (at 1D its own bar; at an intraday interval
+ * every bar of that New York day; at 1W and 1M the bar of its week or month, the latest day's
+ * price there), stepping to the next one's where their bars are next to each other. Bars of a day
+ * with no point are a gap. A day before the first bar or after the last isn't drawn.
+ */
+export function historySteps(history: readonly DrawnHistory[], times: readonly number[]): DrawnSteps[] {
+  if (history.length === 0 || times.length === 0) return [];
+  const { days, periodOf } = barPeriods(times);
+  // The bars each day (or period) spans, in order.
+  const spans: Array<{ day: string; first: number; last: number }> = [];
+  days.forEach((day, i) => {
+    const span = spans[spans.length - 1];
+    if (span && span.day === day) span.last = i;
+    else spans.push({ day, first: i, last: i });
+  });
+  return history.flatMap((line) => {
+    const price = new Map<string, number>();
+    for (const p of line.points) price.set(periodOf(p.date), p.price);
+    const runs: HistoryStep[][] = [];
+    let run: HistoryStep[] | null = null;
+    for (const span of spans) {
+      const at = price.get(span.day);
+      if (at === undefined) {
+        run = null;
+        continue;
+      }
+      const step = { from: span.first - 0.5, to: span.last + 0.5, price: at };
+      if (run) run.push(step);
+      else runs.push((run = [step]));
+    }
+    return runs.length === 0 ? [] : [{ color: line.color, runs }];
+  });
 }
 
 /** How much of the pane's width a histogram's largest value reaches across from the right edge. */

@@ -8,8 +8,18 @@
 // worked out (optionsLevels/levels.ts) from the option chain the Market Data Source order serves,
 // drawn as levels rather than events, and the call wall, put wall and zero-gamma flip of the gamma
 // exposure summed over the expiries within 45 days (optionsLevels/gamma.ts, #193), and the
-// picked expiry's open interest by strike as a histogram on the chart's right edge (#194).
-import type { ChartOverlayDefinition, ChartOverlayEvent, ChartOverlayHistogram, ChartOverlayLevels, ChartOverlayNote } from "@crimsoncowlabs/el-dorado-plugin-api";
+// picked expiry's open interest by strike as a histogram on the chart's right edge (#194). Their
+// past days (#195) are the snapshots the job after each close stored for the User whose chart asked
+// (optionsLevels/history.ts), drawn as step lines behind the live levels.
+import type {
+  ChartOverlayDefinition,
+  ChartOverlayEvent,
+  ChartOverlayHistogram,
+  ChartOverlayHistoryLine,
+  ChartOverlayLevels,
+  ChartOverlayNote,
+} from "@crimsoncowlabs/el-dorado-plugin-api";
+import type { OptionsLevelsSnapshot } from "../optionsLevels/history.js";
 import { gammaExposure, type GammaChain, type GammaRow } from "../optionsLevels/gamma.js";
 import { impliedMove, maxPain, openInterestByStrike } from "../optionsLevels/levels.js";
 import { defineChartOverlay, MAX_OVERLAY_HISTOGRAM_ROWS, type ChartOverlayRegistry } from "./registry.js";
@@ -77,6 +87,11 @@ export type CoreOverlaySources = {
   optionChain(symbol: string, expiry?: string): Promise<OptionChain>;
   /** The risk-free rate (a fraction) for working out a contract's gamma from its volatility. */
   riskFreeRate(): Promise<number>;
+  /**
+   * The Options Levels snapshots (#195) of the User whose chart asked for `symbol` on days before
+   * `before` (YYYY-MM-DD), oldest first; none outside a User's request.
+   */
+  optionsLevelsHistory(symbol: string, before: string): Promise<OptionsLevelsSnapshot[]>;
 };
 
 /** The chart's own up and down colours, for a buy and a sale. */
@@ -351,15 +366,86 @@ function nearestStrikes<T extends { strike: number }>(strikes: readonly T[], spo
  * them, whatever the expiry picked, the call wall, put wall and zero-gamma flip of the gamma
  * exposure over the expiries within GAMMA_EXPOSURE_DAYS (gammaLevels). A level that can't be worked out from
  * the chain is left out, with a note saying why. The levels are delayed if any chain used was.
+ * With them, the past days the User's snapshots hold (#195, historyLines), before today.
  */
 export async function optionsLevels(sources: CoreOverlaySources, symbol: string, choice?: string, now = Date.now()): Promise<ChartOverlayLevels> {
+  const today = newYorkDay(now / 1000);
+  // The past days are the User's own snapshots; failing to read them leaves out only them.
+  const [{ levels, nearest }, past] = await Promise.all([
+    readOptionsLevels(sources, symbol, choice, now),
+    sources.optionsLevelsHistory(symbol, today).catch((err: unknown) => {
+      console.warn(`[options-levels] ${symbol}: history not read:`, err instanceof Error ? err.message : err);
+      return [];
+    }),
+  ]);
+  return { ...levels, history: historyLines(past, nearest) };
+}
+
+/**
+ * The past days' step lines (#195), one per level, each day's snapshot a point. Max pain and the
+ * implied move (its upper and lower edges, about the day's underlying price) were snapshotted for
+ * that day's nearest expiry, so they are drawn only beside the nearest expiry's levels; the gamma
+ * levels, summed over every expiry within 45 days, always are. A day with no snapshot, or whose
+ * level couldn't be worked out, has no point: a gap.
+ */
+export function historyLines(past: readonly OptionsLevelsSnapshot[], nearest: boolean): ChartOverlayHistoryLine[] {
+  const line = (part: string, value: (s: OptionsLevelsSnapshot) => number | null, color?: string): ChartOverlayHistoryLine[] => {
+    const points = past.flatMap((s) => {
+      const price = value(s);
+      return price === null ? [] : [{ date: s.date, price }];
+    });
+    return points.length === 0 ? [] : [{ part, ...(color !== undefined && { color }), points }];
+  };
+  const edge = (sign: 1 | -1) => (s: OptionsLevelsSnapshot) => (s.impliedMove === null || s.underlyingPrice === null ? null : s.underlyingPrice + sign * s.impliedMove);
+  return [
+    ...(nearest ? line("max-pain", (s) => s.maxPain, MAX_PAIN_COLOR) : []),
+    ...(nearest ? [...line("implied-move", edge(1)), ...line("implied-move", edge(-1))] : []),
+    ...line("call-wall", (s) => s.callWall, BUY_COLOR),
+    ...line("put-wall", (s) => s.putWall, SELL_COLOR),
+    ...line("gamma-flip", (s) => s.gammaFlip, GAMMA_FLIP_COLOR),
+  ];
+}
+
+/** What the snapshot job stores of a symbol's Options Levels (#195): its nearest expiry's, or null when it lists no options. */
+export type OptionsLevelsValues = Omit<OptionsLevelsSnapshot, "userId" | "symbol" | "date">;
+
+/** The symbol's Options Levels for its nearest expiry now, as the snapshot job stores them (#195). */
+export async function optionsLevelsValues(sources: CoreOverlaySources, symbol: string, now = Date.now()): Promise<OptionsLevelsValues | null> {
+  const { levels, underlyingPrice } = await readOptionsLevels(sources, symbol, undefined, now);
+  if (levels.choice === undefined) return null;
+  const at = (part: string) => levels.lines.find((l) => l.part === part)?.price ?? null;
+  return {
+    expiry: levels.choice,
+    underlyingPrice,
+    maxPain: at("max-pain"),
+    impliedMove: levels.bands?.find((b) => b.part === "implied-move")?.halfWidth ?? null,
+    callWall: at("call-wall"),
+    putWall: at("put-wall"),
+    gammaFlip: at("gamma-flip"),
+    source: levels.source ?? "unknown",
+    delayed: levels.delayed ?? true,
+  };
+}
+
+/**
+ * The live levels (optionsLevels without their history), the chain's underlying price, and
+ * whether the expiry answered is the nearest one the chain lists from today, the default.
+ */
+async function readOptionsLevels(
+  sources: CoreOverlaySources,
+  symbol: string,
+  choice: string | undefined,
+  now: number
+): Promise<{ levels: ChartOverlayLevels; underlyingPrice: number | null; nearest: boolean }> {
   const today = newYorkDay(now / 1000);
   const expiry = choice !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(choice) && choice >= today ? choice : undefined;
   const chain = await sources.optionChain(symbol, expiry);
   const fromChain = { source: chain.source, delayed: chain.delayed, choices: chain.expirationDates };
+  const underlyingPrice = typeof chain.underlyingPrice === "number" && Number.isFinite(chain.underlyingPrice) ? chain.underlyingPrice : null;
   if (chain.selectedDate === null || (chain.calls.length === 0 && chain.puts.length === 0)) {
-    return { ...fromChain, lines: [], bands: [], histograms: [], notes: [{ text: `No options are listed for ${symbol}.` }] };
+    return { levels: { ...fromChain, lines: [], bands: [], histograms: [], notes: [{ text: `No options are listed for ${symbol}.` }] }, underlyingPrice, nearest: true };
   }
+  const nearest = expiry === undefined || chain.selectedDate === [...chain.expirationDates].filter((d) => d >= today).sort()[0];
   const served = chain.selectedDate;
   const notes: ChartOverlayNote[] = [];
   const pain = maxPain(chain);
@@ -400,7 +486,7 @@ export async function optionsLevels(sources: CoreOverlaySources, symbol: string,
     delayed: false,
   }));
   notes.push(...gamma.notes);
-  return {
+  const levels: ChartOverlayLevels = {
     ...fromChain,
     delayed: chain.delayed || gamma.delayed,
     choice: served,
@@ -409,6 +495,7 @@ export async function optionsLevels(sources: CoreOverlaySources, symbol: string,
     histograms,
     notes,
   };
+  return { levels, underlyingPrice, nearest };
 }
 
 /** The core's own Chart Overlays, in the order the chart's menu lists them. */
@@ -441,7 +528,7 @@ export function registerCoreChartOverlays(registry: ChartOverlayRegistry, source
     {
       id: "options-levels",
       name: "Options Levels",
-      description: `Max pain, the implied move and open interest by strike for one expiry, and the gamma exposure's call wall, put wall and zero-gamma flip over the expiries within ${GAMMA_EXPOSURE_DAYS} days, from the symbol's option chains.`,
+      description: `Max pain, the implied move and open interest by strike for one expiry, and the gamma exposure's call wall, put wall and zero-gamma flip over the expiries within ${GAMMA_EXPOSURE_DAYS} days, from the symbol's option chains, with their past days from a snapshot after each close.`,
       label: "OL",
       color: OPTIONS_LEVELS_COLOR,
       parts: OPTIONS_LEVELS_PARTS,

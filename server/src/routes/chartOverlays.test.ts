@@ -70,6 +70,11 @@ function withCore() {
     congressTrades: async () => [],
     optionChain,
     riskFreeRate: async () => 0.04,
+    // #195: the past days are the asking User's own snapshots; User 7 has one.
+    optionsLevelsHistory: async (symbol) =>
+      actingUserId() === 7
+        ? [{ userId: 7, symbol, date: "2026-12-29", expiry: "2026-12-31", underlyingPrice: 100, maxPain: 95, impliedMove: 3, callWall: 110, putWall: 90, gammaFlip: null, source: "nasdaq", delayed: true }]
+        : [],
   });
   return { registry, insiderTrades, optionChain };
 }
@@ -141,6 +146,13 @@ describe("GET /api/chart-overlays/:key/levels (#192)", () => {
           ],
         },
       ],
+      history: [
+        { part: "max-pain", color: "#e040fb", points: [{ date: "2026-12-29", price: 95 }] },
+        { part: "implied-move", points: [{ date: "2026-12-29", price: 103 }] },
+        { part: "implied-move", points: [{ date: "2026-12-29", price: 97 }] },
+        { part: "call-wall", color: "#00c853", points: [{ date: "2026-12-29", price: 110 }] },
+        { part: "put-wall", color: "#ff3d3d", points: [{ date: "2026-12-29", price: 90 }] },
+      ],
       choices: ["2099-01-16", "2099-02-20"],
       choice: "2099-01-16",
       source: "plugin:tastytrade",
@@ -149,6 +161,8 @@ describe("GET /api/chart-overlays/:key/levels (#192)", () => {
       notes: [{ part: ["call-wall", "put-wall", "gamma-flip"], text: "Gamma exposure unavailable: AAPL has no expiry within 45 days." }],
     });
     expect(optionChain).toHaveBeenCalledWith("AAPL", undefined);
+    // Another User's chart draws none of User 7's.
+    expect((await call(registry, "/options-levels/levels?symbol=AAPL", { id: 8, role: "user" })).body.history).toEqual([]);
   });
 
   it("asks for the expiry picked", async () => {

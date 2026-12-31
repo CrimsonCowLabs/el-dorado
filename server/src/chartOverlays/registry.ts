@@ -30,6 +30,9 @@ export const MAX_OVERLAY_BANDS = 20;
 export const MAX_OVERLAY_HISTOGRAMS = 5;
 export const MAX_OVERLAY_HISTOGRAM_SERIES = 4;
 export const MAX_OVERLAY_HISTOGRAM_ROWS = 1000;
+/** The most history lines one answer may have (#195), and the most days each. */
+export const MAX_OVERLAY_HISTORY_LINES = 20;
+export const MAX_OVERLAY_HISTORY_POINTS = 1000;
 export const MAX_OVERLAY_CHOICES = 200;
 export const MAX_OVERLAY_NOTES = 10;
 
@@ -154,6 +157,8 @@ export type CheckedOverlayLevels = {
   lines: Array<{ part: string; price: number; title: string; color?: string }>;
   bands: Array<{ part: string; halfWidth: number; title: string; color?: string }>;
   histograms: Array<{ part: string; title: string; series: Array<{ name: string; color: string }>; rows: Array<{ price: number; values: Array<number | null> }> }>;
+  /** Past days as step lines (#195), each line's points in day order. */
+  history: Array<{ part: string; color?: string; points: Array<{ date: string; price: number }> }>;
   choices: string[];
   choice?: string;
   source?: string;
@@ -171,7 +176,7 @@ const listOf = (v: unknown, what: string, max: number): unknown[] => {
 /**
  * One Chart Overlay's levels for a symbol, its answer checked: each line, band and histogram of a
  * part the Overlay declared, at a finite price (a band's half-width positive, a histogram's values
- * zero or more or null), with a title. Anything else throws, saying what was wrong, as does a throw.
+ * zero or more or null), with a title, and each history line's days (#195). Anything else throws, saying what was wrong, as does a throw.
  */
 export async function overlayLevels(definition: ChartOverlayDefinition, request: ChartOverlayLevelsRequest): Promise<CheckedOverlayLevels> {
   if (!definition.levels) throw new Error("it marks events, not levels");
@@ -184,12 +189,12 @@ export async function overlayLevels(definition: ChartOverlayDefinition, request:
   if (!isObject(answer)) throw new Error("its levels must answer { lines, bands }");
   const parts = new Set((definition.parts ?? []).map((p) => p.id));
   const partOf = (v: unknown) => {
-    if (typeof v !== "string" || !parts.has(v)) throw new Error(`each line, band, histogram and note must name one of its parts (got ${JSON.stringify(v)})`);
+    if (typeof v !== "string" || !parts.has(v)) throw new Error(`each line, band, histogram, history line and note must name one of its parts (got ${JSON.stringify(v)})`);
     return v;
   };
   const colorOf = (v: unknown) => {
     if (v === undefined) return {};
-    if (typeof v !== "string" || !COLOR.test(v)) throw new Error("a line's or band's color must be #rrggbb");
+    if (typeof v !== "string" || !COLOR.test(v)) throw new Error("a line's, band's or history line's color must be #rrggbb");
     return { color: v.toLowerCase() };
   };
   const titleOf = (v: unknown) => {
@@ -239,6 +244,22 @@ export async function overlayLevels(definition: ChartOverlayDefinition, request:
     });
     return { part, title, series, rows };
   });
+  // A history line's points are each a day once, at a finite price (#195); sent in day order.
+  const history = listOf(answer.history, "history lines", MAX_OVERLAY_HISTORY_LINES).map((raw) => {
+    if (!isObject(raw)) throw new Error("its history lines must each be { part, points }");
+    const part = partOf(raw.part);
+    const days = new Set<string>();
+    const points = listOf(raw.points, "points", MAX_OVERLAY_HISTORY_POINTS).map((p) => {
+      if (!isObject(p) || !isDay(p.date) || typeof p.price !== "number" || !Number.isFinite(p.price)) {
+        throw new Error("a history line's points must each be { date: YYYY-MM-DD, price }");
+      }
+      if (days.has(p.date)) throw new Error("a history line's points must each have their own day");
+      days.add(p.date);
+      return { date: p.date, price: p.price };
+    });
+    points.sort((a, b) => (a.date < b.date ? -1 : 1));
+    return { part, ...colorOf(raw.color), points };
+  });
   const choices = listOf(answer.choices, "choices", MAX_OVERLAY_CHOICES).map((c) => {
     if (!text(c)) throw new Error("its choices must be text");
     return cut(c);
@@ -261,6 +282,7 @@ export async function overlayLevels(definition: ChartOverlayDefinition, request:
     lines,
     bands,
     histograms,
+    history,
     choices,
     ...(typeof choice === "string" && { choice: cut(choice) }),
     ...(typeof source === "string" && { source: cut(source) }),

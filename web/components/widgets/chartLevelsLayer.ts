@@ -4,10 +4,12 @@
 // left and its price on the price axis, and each band shaded between its two prices, edged and
 // titled. A histogram (#194), such as open interest by strike, is drawn as the Volume Profile is
 // (chartProfileLayer.ts): bars out from the price pane's right edge under the price bars, a row at
-// each price, its series (calls and puts) apart down the row. The series' own scale places them
-// all, so they follow every pan and zoom. The chart widget moves the layer onto a rebuilt price
-// series (attachTo).
+// each price, its series (calls and puts) apart down the row. A level's past days (#195) are step
+// lines behind the live lines, each day's price across that day's bars, a day without one a gap.
+// The chart's own scales place them all, so they follow every pan and zoom. The chart widget moves
+// the layer onto a rebuilt price series (attachTo).
 import type {
+  IChartApi,
   IPrimitivePaneRenderer,
   IPrimitivePaneView,
   ISeriesApi,
@@ -16,7 +18,8 @@ import type {
   SeriesType,
   Time,
 } from "lightweight-charts";
-import { histogramBars, type DrawnLevels } from "../../lib/chartLevels";
+import { histogramBars, historySteps, type DrawnLevels, type DrawnSteps } from "../../lib/chartLevels";
+import { chartScales } from "./chartDrawingsLayer";
 
 type CanvasRenderingTarget2D = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 
@@ -26,14 +29,18 @@ const FONT = '600 10px "Public Sans", system-ui, sans-serif';
 const BAND_ALPHA = "1f"; // 0x1f / 255, 12%
 /** How strongly a histogram's bars are filled, see-through so the price bars show over them, as the Volume Profile's are. */
 const HISTOGRAM_ALPHA = "59"; // 0x59 / 255, 35%
+/** How strongly a past day's step line is drawn, so it reads as behind the live line. */
+const HISTORY_ALPHA = "8c"; // 0x8c / 255, 55%
 
 export class LevelsLayer implements ISeriesPrimitive<Time> {
   private series: ISeriesApi<SeriesType> | null = null;
   private requestUpdate: (() => void) | null = null;
-  private levels: DrawnLevels = { lines: [], bands: [], histograms: [] };
+  private levels: DrawnLevels = { lines: [], bands: [], histograms: [], history: [] };
+  private steps: DrawnSteps[] = [];
   private readonly views: readonly IPrimitivePaneView[];
 
-  constructor() {
+  /** `chart`'s time scale places the past days' steps; without it (the histogram tests) none are drawn. */
+  constructor(private readonly chart?: IChartApi) {
     const renderer: IPrimitivePaneRenderer = { draw: (target) => this.draw(target), drawBackground: (target) => this.drawUnderBars(target) };
     // The histograms and bands under the bars, the lines and titles over them, under the Drawings and crosshair.
     this.views = [{ renderer: () => renderer, zOrder: () => "normal" }];
@@ -61,14 +68,21 @@ export class LevelsLayer implements ISeriesPrimitive<Time> {
     this.requestUpdate = null;
   }
 
-  setLevels(levels: DrawnLevels): void {
+  /** The levels to draw, the past days' steps placed among the drawn bars' `times`. */
+  setLevels(levels: DrawnLevels, times: readonly number[] = []): void {
     this.levels = levels;
+    this.steps = historySteps(levels.history, times);
     this.requestUpdate?.();
   }
 
   /** What is drawn now, for the chart widget's tests. */
   drawn(): DrawnLevels {
     return this.levels;
+  }
+
+  /** The past days' steps drawn now, for the chart widget's tests. */
+  drawnSteps(): DrawnSteps[] {
+    return this.steps;
   }
 
   paneViews(): readonly IPrimitivePaneView[] {
@@ -113,9 +127,34 @@ export class LevelsLayer implements ISeriesPrimitive<Time> {
     const series = this.series;
     if (!series) return;
     const { lines, bands } = this.levels;
-    if (lines.length === 0 && bands.length === 0) return;
+    const steps = this.steps;
+    if (lines.length === 0 && bands.length === 0 && steps.length === 0) return;
+    const scales = steps.length > 0 && this.chart ? chartScales(this.chart, series) : null;
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       ctx.save();
+      // The past days first, behind the live lines: each run of steps one path, a gap between runs.
+      if (scales) {
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([]);
+        for (const line of steps) {
+          ctx.strokeStyle = line.color + HISTORY_ALPHA;
+          for (const run of line.runs) {
+            ctx.beginPath();
+            let started = false;
+            for (const step of run) {
+              const y = scales.yOf(step.price);
+              const from = scales.xOf(step.from);
+              const to = scales.xOf(step.to);
+              if (y === null || from === null || to === null) continue;
+              if (started) ctx.lineTo(from, y);
+              else ctx.moveTo(from, y);
+              ctx.lineTo(to, y);
+              started = true;
+            }
+            ctx.stroke();
+          }
+        }
+      }
       ctx.font = FONT;
       ctx.textAlign = "left";
       ctx.lineWidth = 1;

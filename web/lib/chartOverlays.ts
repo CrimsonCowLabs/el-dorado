@@ -105,6 +105,19 @@ function lastAtOrBelow<T>(list: readonly T[], v: T): number {
 type Placement = { logical: number; ahead: boolean };
 
 /**
+ * Which day each drawn bar (`times`, ascending) holds, as a day is matched to it: its New York day
+ * for intraday bars; for daily and longer ones the period of the day it starts (the day at 1D, its
+ * week's Monday at 1W, its month at 1M), with `periodOf` giving any day's.
+ */
+export function barPeriods(times: readonly number[]): { intraday: boolean; days: string[]; periodOf: (day: string) => string } {
+  const intraday = hasIntradayBars(times.map((time) => ({ time })));
+  // Daily and longer bars hold a day, a week or a month: a day is matched to the bar of its
+  // period, so a week whose bar starts on a Tuesday after a holiday still holds its Monday.
+  const periodOf = intraday ? (day: string) => day : periodFor(times);
+  return { intraday, days: times.map(intraday ? newYorkDay : (t) => periodOf(utcDay(t))), periodOf };
+}
+
+/**
  * Where each shown Chart Overlay's events go among the drawn bars (`times`, ascending), as one
  * marker per overlay and bar. `now` (UTC epoch seconds) tells an event still to come from one
  * whose bar isn't loaded yet.
@@ -112,11 +125,7 @@ type Placement = { logical: number; ahead: boolean };
 export function placeOverlayEvents(shown: readonly OverlayEvents[], times: readonly number[], now: number): OverlayGroup[] {
   const n = times.length;
   if (n === 0) return [];
-  const intraday = hasIntradayBars(times.map((time) => ({ time })));
-  // Daily and longer bars hold a day, a week or a month: a day is matched to the bar of its
-  // period, so a week whose bar starts on a Tuesday after a holiday still holds its Monday.
-  const periodOf = intraday ? (day: string) => day : periodFor(times);
-  const days = times.map(intraday ? newYorkDay : (t) => periodOf(utcDay(t)));
+  const { intraday, days, periodOf } = barPeriods(times);
   const index = timeIndex(times);
   const today = newYorkDay(now);
   const last = n - 1;

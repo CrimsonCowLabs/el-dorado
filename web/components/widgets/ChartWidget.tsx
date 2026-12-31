@@ -914,7 +914,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     chartRef.current = chart;
     const unmountDrawings = mountDrawings(chart);
     overlayLayerRef.current = new OverlayLayer(chart);
-    levelsLayerRef.current = new LevelsLayer();
+    levelsLayerRef.current = new LevelsLayer(chart);
     profileLayerRef.current = new ProfileLayer();
 
     // The pointer is over this chart: its crosshair is the User's, for the group to follow.
@@ -1290,10 +1290,14 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   useEffect(() => {
     overlayLayerRef.current?.setHovered(overlayTip?.spot.group.id ?? null);
   }, [overlayTip]);
-  // The levels Overlays' lines and bands, set after the series above are (re)built.
+  // The levels Overlays' lines and bands, set after the series above are (re)built, and their past
+  // days' steps (#195) placed among the drawn bars.
   useEffect(() => {
-    levelsLayerRef.current?.setLevels(shownLevels);
-  }, [shownLevels, structureKey, hasBars]);
+    levelsLayerRef.current?.setLevels(
+      shownLevels,
+      drawn.map((c) => c.time)
+    );
+  }, [shownLevels, drawn, structureKey, hasBars]);
 
   // A marker's events show while the pointer is over it, and from a tap or click until the next
   // one elsewhere.

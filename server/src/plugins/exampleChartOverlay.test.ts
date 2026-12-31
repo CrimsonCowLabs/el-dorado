@@ -24,6 +24,7 @@ registerCoreChartOverlays(chartOverlays, {
   congressTrades: async () => [],
   optionChain: async () => { throw new Error("no chains here"); },
   riskFreeRate: async () => 0.04,
+  optionsLevelsHistory: async () => [],
 });
 
 const app = express();

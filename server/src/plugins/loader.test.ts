@@ -1466,7 +1466,7 @@ describe("registerChartOverlay", () => {
   it("adds each one as <plugin id>:<id>, after the core's, listed only while the plugin is on", async () => {
     setSettingsStore(memorySettingsStore(new Map()));
     const chartOverlays = createChartOverlayRegistry();
-    registerCoreChartOverlays(chartOverlays, { earningsReports: async () => [], nextEarnings: async () => null, insiderTrades: async () => [], congressTrades: async () => [], optionChain: async () => { throw new Error("no chains here"); }, riskFreeRate: async () => 0.04 });
+    registerCoreChartOverlays(chartOverlays, { earningsReports: async () => [], nextEarnings: async () => null, insiderTrades: async () => [], congressTrades: async () => [], optionChain: async () => { throw new Error("no chains here"); }, riskFreeRate: async () => 0.04, optionsLevelsHistory: async () => [] });
     const { result, log } = load(chartOverlays, { ex: withOverlays(splits) });
     await result;
     expect(log).not.toHaveBeenCalled();
