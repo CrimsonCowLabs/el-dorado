@@ -94,9 +94,9 @@ describe("TechnicalScreenerWidget", () => {
     });
     expect((await screen.findByRole("status")).textContent).toBe("1 of 3 on Tech match · 1 with missing history · 1D bar of 30 Dec 2026");
     const table = screen.getByRole("table");
-    expect(within(table).getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["Sym", "Price greater than SMA 200", "Price less than 500.00"]);
+    expect(within(table).getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["Sym", "1D bar", "Price greater than SMA 200", "Price less than 500.00"]);
     const row = within(table).getByRole("row", { name: /NVDA/ });
-    expect(row.textContent).toBe("NVDA140.50 vs 120.25140.50 vs 500.00");
+    expect(row.textContent).toBe("NVDA30 Dec 2026140.50 vs 120.25140.50 vs 500.00");
     expect(screen.getByText("1 symbol with missing history")).toBeTruthy();
     expect(screen.getByText("Condition 1: too little history for SMA 200")).toBeTruthy();
 

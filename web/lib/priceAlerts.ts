@@ -343,6 +343,17 @@ export function indicatorParamsProblem(target: IndicatorTarget, infos: readonly 
   return null;
 }
 
+/** Why a condition list's lines can't be saved for their parameters (indicatorParamsProblem),
+ * naming which condition when it has several, or null; undefined until the Indicators are listed. */
+export function conditionsParamsProblem(conditions: readonly AlertConditionInput[], infos: readonly IndicatorInfo[] | undefined): string | null | undefined {
+  if (!infos) return undefined;
+  for (const [i, c] of conditions.entries()) {
+    const problem = isIndicatorCondition(c) ? indicatorParamsProblem(c.target, infos) : null;
+    if (problem) return conditionProblemOf(problem, i, conditions.length);
+  }
+  return null;
+}
+
 /** What a condition on an Indicator is on, as it reads: "SMA 20 crossing up SMA 50". */
 export function describeIndicatorCondition(condition: Pick<AlertConditionView, "condition" | "price" | "target" | "indicator">): string {
   const info = condition.indicator;

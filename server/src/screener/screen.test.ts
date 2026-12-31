@@ -120,7 +120,7 @@ describe("runScreen", () => {
     expect(rows).toEqual([
       { symbol: "NEW", outcome: "missing", reason: "too little history for SMA 200" },
       { symbol: "GONE", outcome: "missing", reason: "no Price Bars for GONE" },
-      { symbol: "DOWN", outcome: "missing", reason: "couldn't read its Price Bars: every provider failed" },
+      { symbol: "DOWN", outcome: "missing", reason: "couldn't be read: every provider failed" },
       { symbol: "EMPTY", outcome: "missing", reason: "no 1D Price Bars for EMPTY" },
     ]);
     // A crossing needs the bar before.
@@ -176,14 +176,24 @@ describe("runScreen", () => {
   it("answers by its time bound, reporting the symbols it didn't read in time", async () => {
     vi.useFakeTimers();
     const base = historyOf({ FAST: rising(5), SLOW: rising(5), NEXT: rising(5) });
+    let release = () => {};
+    const slow = new Promise<void>((r) => (release = r));
     const readHistory: ReadHistory = async (symbol, ...rest) => {
-      if (symbol === "SLOW") await new Promise(() => {});
+      if (symbol === "SLOW") await slow;
       return base(symbol, ...rest);
     };
     const run = runScreen({ registry, readHistory, concurrency: 1, timeBoundMs: 5000 }, [{ condition: "greater-than", price: 1 }], ["FAST", "SLOW", "NEXT"]);
     await vi.advanceTimersByTimeAsync(5000);
-    const { rows, timedOut } = await run;
+    const { rows, timedOut, settled } = await run;
     expect(timedOut).toBe(true);
+    // The slow read carries on past the bound, and the run says when it is done.
+    let done = false;
+    void settled.then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(done).toBe(false);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).toBe(true);
     expect(rows.map((r) => [r.symbol, r.outcome])).toEqual([
       ["FAST", "match"],
       ["SLOW", "missing"],

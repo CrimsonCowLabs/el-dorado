@@ -19,14 +19,15 @@
 //
 // A screen that isn't the shape, names a Watchlist that isn't the User's or an Indicator that
 // isn't registered answers 400; one on a switched-off Plugin's Indicator 409, saying why; and a
-// run while another of the User's is running 409, so one User runs one screen at a time.
+// run while another of the User's is running 409 (its reads past the time bound included), so one
+// User runs one screen at a time.
 import { Router, type Express } from "express";
 import { currentUser, requireApiKey } from "../auth.js";
 import type { ReadHistory } from "../indicators/forSymbol.js";
 import type { IndicatorRegistry } from "../indicators/registry.js";
 import { conditionProblemOf, isIndicatorTarget } from "../priceAlerts/alerts.js";
 import type { Condition } from "../priceAlerts/conditions.js";
-import { indicatorAlertNames, indicatorAlertPause, resolveIndicatorTarget } from "../priceAlerts/indicatorAlerts.js";
+import { indicatorConditionInfo, resolveIndicatorCondition } from "../priceAlerts/indicatorAlerts.js";
 import { bulkPriceHistory } from "../priceHistory.js";
 import sp500 from "../data/sp500-nasdaq100.json" with { type: "json" };
 import { runScreen, SCREEN_INTERVAL, SCREEN_TIME_BOUND_MS, screenInputOf, screenInputProblem, type ScreenDeps, type ScreenInput } from "../screener/screen.js";
@@ -57,11 +58,8 @@ function screensRouter({ watchlist: watchlistOf, indicators, readHistory = bulkH
   const running = new Set<number>();
 
   /** A condition as the API answers it: on an Indicator, its lines' names. */
-  const conditionView = (condition: Condition) => {
-    if (!isIndicatorTarget(condition.target)) return condition;
-    const names = indicatorAlertNames(indicators, condition.target);
-    return { ...condition, indicator: { of: names.subject ?? null, against: names.line ?? null, paused: indicatorAlertPause(indicators, condition.target) } };
-  };
+  const conditionView = (condition: Condition) =>
+    isIndicatorTarget(condition.target) ? { ...condition, indicator: indicatorConditionInfo(indicators, condition.target) } : condition;
 
   router.post("/run", async (req, res, next) => {
     const userId = currentUser(req).id;
@@ -85,18 +83,22 @@ function screensRouter({ watchlist: watchlistOf, indicators, readHistory = bulkH
         conditions.push(condition);
         continue;
       }
-      const resolved = resolveIndicatorTarget(indicators, condition.target);
+      const resolved = resolveIndicatorCondition(indicators, { ...condition, target: condition.target });
       if ("error" in resolved) return res.status(400).json({ error: conditionProblemOf(resolved.error, i, screen.conditions.length) });
-      const paused = indicatorAlertPause(indicators, resolved.target);
+      const { paused } = indicatorConditionInfo(indicators, condition.target);
       if (paused) return res.status(409).json({ error: conditionProblemOf(`It can't run now: ${paused.replace(/^paused: /, "")}.`, i, screen.conditions.length) });
-      conditions.push({ ...condition, target: resolved.target, price: resolved.target.against === "level" ? condition.price : 0 });
+      conditions.push(resolved.condition);
     }
 
-    if (running.has(userId)) return res.status(409).json({ error: "A screen of yours is running: wait for it to finish." });
+    if (running.has(userId)) return res.status(409).json({ error: "A screen of yours is still running or reading its bars: wait for it to finish." });
     running.add(userId);
+    // Held until every read of the run is done, those that outlast its time bound too, so a User's
+    // runs never read more than one run's symbols at once.
+    let settled: Promise<void> = Promise.resolve();
     try {
       const ranAt = now();
-      const { rows, timedOut } = await runScreen({ registry: indicators, readHistory, timeBoundMs, concurrency, now }, conditions, symbols);
+      const { rows, timedOut, settled: reads } = await runScreen({ registry: indicators, readHistory, timeBoundMs, concurrency, now }, conditions, symbols);
+      settled = reads;
       const matches = rows.flatMap((r) => (r.outcome === "match" ? [{ symbol: r.symbol, barTime: r.barTime, values: r.values }] : []));
       const missing = rows.flatMap((r) => (r.outcome === "missing" ? [{ symbol: r.symbol, reason: r.reason }] : []));
       res.json({
@@ -113,7 +115,7 @@ function screensRouter({ watchlist: watchlistOf, indicators, readHistory = bulkH
     } catch (err) {
       next(err);
     } finally {
-      running.delete(userId);
+      void settled.finally(() => running.delete(userId));
     }
   });
 

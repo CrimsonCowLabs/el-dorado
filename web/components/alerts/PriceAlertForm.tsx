@@ -17,9 +17,8 @@ import {
   WEBHOOK_URL_MAX_LENGTH,
   alertDraftProblem,
   alertToday,
-  conditionProblemOf,
+  conditionsParamsProblem,
   indicatorLineOptions,
-  indicatorParamsProblem,
   isIndicatorCondition,
   readsOnBars,
   sentInput,
@@ -105,12 +104,7 @@ export default function PriceAlertForm({
   const options = useMemo(() => (infos ? indicatorLineOptions(infos) : null), [infos]);
 
   const withPrice: PriceAlertInput = { ...draft, conditions };
-  const paramsProblem = infos
-    ? conditions.flatMap((c, i) => {
-        const problem = isIndicatorCondition(c) ? indicatorParamsProblem(c.target, infos) : null;
-        return problem ? [conditionProblemOf(problem, i, conditions.length)] : [];
-      })[0]
-    : undefined;
+  const paramsProblem = conditionsParamsProblem(conditions, infos);
   const problem = alertDraftProblem(withPrice, allHours, initial.expiresOn) ?? paramsProblem ?? null;
   const onBars = readsOnBars(conditions);
   const firstPrice = conditions.find((c) => !c.target && Number.isFinite(c.price))?.price;

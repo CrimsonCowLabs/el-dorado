@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { fetchIndicators } from "../../lib/indicatorsApi";
-import { conditionProblemOf, describeCondition, indicatorLineOptions, indicatorParamsProblem, isIndicatorCondition } from "../../lib/priceAlerts";
+import { conditionsParamsProblem, describeCondition, indicatorLineOptions, isIndicatorCondition } from "../../lib/priceAlerts";
 import {
   DEFAULT_SCREEN_CONDITIONS,
   formatBarDate,
@@ -27,23 +27,22 @@ import ConditionListFields, { useConditionRows } from "../alerts/ConditionListFi
  */
 export default function TechnicalScreenerWidget() {
   const setActiveSymbol = useTerminal((s) => s.setActiveSymbol);
-  const [universe, setUniverse] = useState<ScreenUniverse>({ kind: "sp500" });
+  const [picked, setUniverse] = useState<ScreenUniverse>({ kind: "sp500" });
   const list = useConditionRows(DEFAULT_SCREEN_CONDITIONS);
   const { conditions } = list;
   const { data: watchlists } = useQuery({ queryKey: WATCHLISTS_QUERY_KEY, queryFn: fetchWatchlists, staleTime: WATCHLISTS_STALE_MS });
   const { data: infos } = useQuery({ queryKey: ["indicators"], queryFn: fetchIndicators, staleTime: 30_000 });
+  // A Watchlist that's gone since it was picked falls back to the S&P 500.
+  const universe: ScreenUniverse =
+    picked.kind === "watchlist" && watchlists && !watchlists.some((w) => w.id === picked.watchlistId) ? { kind: "sp500" } : picked;
   const options = useMemo(() => (infos ? indicatorLineOptions(infos) : null), [infos]);
   const run = useMutation({ mutationFn: runScreen });
 
-  const paramsProblem = infos
-    ? conditions.flatMap((c, i) => {
-        const problem = isIndicatorCondition(c) ? indicatorParamsProblem(c.target, infos) : null;
-        return problem ? [conditionProblemOf(problem, i, conditions.length)] : [];
-      })[0]
-    : undefined;
+  const paramsProblem = conditionsParamsProblem(conditions, infos);
   const problem = screenDraftProblem(conditions) ?? paramsProblem ?? null;
   const result = run.data;
-  const lastBar = result?.matches[0]?.barTime;
+  // The latest bar any match was read at; one read at an older bar (history that stopped) shows its own.
+  const lastBar = result && result.matches.length > 0 ? Math.max(...result.matches.map((m) => m.barTime)) : undefined;
 
   return (
     <div className="technical-screener flex flex-col text-[11px]">
@@ -102,6 +101,7 @@ export default function TechnicalScreenerWidget() {
             <thead>
               <tr>
                 <th>Sym</th>
+                <th>1D bar</th>
                 {result.conditions.map((c, i) => (
                   <th key={i} className="!text-left">
                     {describeCondition(c, true)}
@@ -113,6 +113,7 @@ export default function TechnicalScreenerWidget() {
               {result.matches.map((m) => (
                 <tr key={m.symbol} onClick={() => setActiveSymbol(m.symbol)}>
                   <td className="font-bold">{m.symbol}</td>
+                  <td className={m.barTime === lastBar ? "dim" : "amber"}>{formatBarDate(m.barTime)}</td>
                   {m.values.map((v, i) => (
                     <td key={i} className="!text-left tabular-nums">
                       {formatScreenValue(v)}

@@ -69,7 +69,7 @@ import {
   type PriceAlertInput,
 } from "../priceAlerts/alerts.js";
 import type { Condition } from "../priceAlerts/conditions.js";
-import { indicatorAlertNames, indicatorAlertPause, resolveIndicatorTarget } from "../priceAlerts/indicatorAlerts.js";
+import { indicatorConditionInfo, resolveIndicatorCondition } from "../priceAlerts/indicatorAlerts.js";
 import type { IndicatorRegistry } from "../indicators/registry.js";
 import { alertLineOf, lineAlertPrice, lineLevelAt } from "../priceAlerts/lines.js";
 import {
@@ -182,8 +182,7 @@ function priceAlertsRouter({ store, allHours, drawing: drawingOf, watchlist: wat
     const { target } = condition;
     if (!target) return condition;
     if (isIndicatorTarget(target)) {
-      const names = indicatorAlertNames(indicators, target);
-      return { ...condition, indicator: { of: names.subject ?? null, against: names.line ?? null, paused: indicatorAlertPause(indicators, target) } };
+      return { ...condition, indicator: indicatorConditionInfo(indicators, target) };
     }
     const drawing = alertLineOf(drawingOf(userId, target.drawingId), symbol);
     return { ...condition, line: drawing ? { tool: drawing.tool, level: lineLevelAt(drawing, now()) } : null };
@@ -199,11 +198,7 @@ function priceAlertsRouter({ store, allHours, drawing: drawingOf, watchlist: wat
   const resolvedCondition = (condition: Condition, symbol: string, userId: number): { condition: Condition } | { error: string } => {
     const { target } = condition;
     if (!target) return { condition };
-    if (isIndicatorTarget(target)) {
-      const resolved = resolveIndicatorTarget(indicators, target);
-      if ("error" in resolved) return { error: resolved.error };
-      return { condition: { ...condition, target: resolved.target, price: resolved.target.against === "level" ? condition.price : 0 } };
-    }
+    if (isIndicatorTarget(target)) return resolveIndicatorCondition(indicators, { ...condition, target });
     // On a line: one of the User's on this symbol, and the condition's price is its level now.
     const drawing = alertLineOf(drawingOf(userId, target.drawingId), symbol);
     if (!drawing) {

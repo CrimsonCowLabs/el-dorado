@@ -32,6 +32,7 @@ import {
 } from "../indicators/registry.js";
 import type { Sessions } from "../priceHistory.js";
 import { barKey, barKeyOfBar, type AlertBarInterval, type AlertQuote, type IndicatorLineRef, type IndicatorTarget, type PriceAlertInput } from "./alerts.js";
+import type { Condition } from "./conditions.js";
 
 /** The Chart Window each Bar Interval's bars are read from, as the chart's interval picker loads
  * them (INTERVAL_WINDOW), in priceHistory's window keys (windowAt). */
@@ -237,4 +238,23 @@ export function indicatorAlertNames(registry: IndicatorRegistry, target: Indicat
     ...(target.of !== "price" && { subject: indicatorLineName(registry, target.of) }),
     ...(target.against !== "level" && { line: indicatorLineName(registry, target.against) }),
   };
+}
+
+/** A condition on an Indicator as it is kept: its target resolved (resolveIndicatorTarget), its
+ * `price` the level for one against a level, else 0. An error, saying what is wrong, otherwise.
+ * What a Price Alert's (#171) and a screen's (#202) conditions are kept as. */
+export function resolveIndicatorCondition(
+  registry: IndicatorRegistry,
+  condition: Condition & { target: IndicatorTarget }
+): { condition: Condition } | { error: string } {
+  const resolved = resolveIndicatorTarget(registry, condition.target);
+  if ("error" in resolved) return resolved;
+  return { condition: { ...condition, target: resolved.target, price: resolved.target.against === "level" ? condition.price : 0 } };
+}
+
+/** What the API answers about a condition on an Indicator: its lines' names (`of` null for the
+ * price, `against` null for a level) and why it waits (indicatorAlertPause), else null. */
+export function indicatorConditionInfo(registry: IndicatorRegistry, target: IndicatorTarget): { of: string | null; against: string | null; paused: string | null } {
+  const names = indicatorAlertNames(registry, target);
+  return { of: names.subject ?? null, against: names.line ?? null, paused: indicatorAlertPause(registry, target) };
 }

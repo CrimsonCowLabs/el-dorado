@@ -191,4 +191,23 @@ describe("the Screener API", () => {
     expect((await beas).status).toBe(200);
     expect((await run({ universe: { kind: "sp500" }, conditions: [{ condition: "greater-than", price: 1 }] })).status).toBe(200);
   });
+
+  it("holds a User's next run until the reads of one that ran out of time are done", async () => {
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    readHistory = async (symbol, ...rest) => {
+      if (symbol === "DOWN") await held;
+      return fakeHistory(symbol, ...rest);
+    };
+    app = express();
+    app.use(express.json());
+    mountScreenRoutes(app, { watchlist: watchlists.get, indicators, readHistory: (...args) => readHistory(...args), sp500: ["UP", "DOWN"], timeBoundMs: 50, concurrency: 1 });
+    const price = { universe: { kind: "sp500" }, conditions: [{ condition: "greater-than", price: 1 }] };
+    const first = await run(price);
+    expect(first.body).toMatchObject({ timedOut: true, missing: [{ symbol: "DOWN", reason: expect.stringMatching(/^not read in time/) }] });
+    expect((await run(price)).body.error).toMatch(/still running or reading its bars/);
+    release();
+    await new Promise((r) => setTimeout(r, 10));
+    expect((await run(price)).status).toBe(200);
+  });
 });

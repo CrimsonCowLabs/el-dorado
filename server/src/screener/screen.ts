@@ -70,6 +70,8 @@ export interface ScreenResult {
   rows: ScreenRow[];
   /** Whether the run reached its time bound, leaving symbols unread. */
   timedOut: boolean;
+  /** Settles once every read the run started is done, those that outlast its time bound too. */
+  settled: Promise<void>;
 }
 
 export interface ScreenDeps {
@@ -130,10 +132,10 @@ function conditionName(registry: IndicatorRegistry, condition: Condition): strin
 
 const missing = (symbol: string, reason: string): ScreenRow => ({ symbol, outcome: "missing", reason });
 
-/** Why a symbol's bars couldn't be read, as its row says. */
+/** Why a symbol's bars couldn't be read, or its Indicators calculated, as its row says. */
 function readFailure(symbol: string, err: unknown): string {
   if (err instanceof NoPriceDataError) return `no Price Bars for ${symbol}`;
-  return `couldn't read its Price Bars: ${err instanceof Error ? err.message : String(err)}`;
+  return `couldn't be read: ${err instanceof Error ? err.message : String(err)}`;
 }
 
 /** The two sides of one condition on one symbol's bars, and the bars they are read on. */
@@ -196,14 +198,17 @@ export async function runScreen(deps: ScreenDeps, conditions: readonly Condition
     }, boundMs);
   });
   const notInTime = `not read in time: a run answers within ${Math.round(boundMs / 1000)} seconds; run it again once its bars are stored`;
+  const reads: Promise<ScreenRow>[] = [];
   try {
     const rows = await mapWithConcurrency([...symbols], deps.concurrency ?? SCREEN_CONCURRENCY, async (symbol) => {
       if (timedOut) return missing(symbol, notInTime);
       // A read past the bound carries on (and stores its bars) while the run answers without it.
-      const row = await Promise.race([screenSymbol(symbol), late]);
+      const read = screenSymbol(symbol);
+      reads.push(read);
+      const row = await Promise.race([read, late]);
       return row === "late" ? missing(symbol, notInTime) : row;
     });
-    return { rows, timedOut };
+    return { rows, timedOut, settled: Promise.allSettled(reads).then(() => undefined) };
   } finally {
     clearTimeout(timer);
   }
