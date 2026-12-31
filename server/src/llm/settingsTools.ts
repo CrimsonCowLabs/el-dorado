@@ -3,16 +3,16 @@
 // sees, from the shared settings catalogue (server/src/settingsCatalogue.ts), so a non-Admin's
 // assistant never gets a Server item (ADR-0021), each with its link to /settings/<item>.
 //
-// For each Setting an item holds it gives the value and its Setting Source as the board shows it
-// (Own, Env or Server), naming the env var when it is Env, since such a value can't be changed in
-// the app. For the item it gives the last check where there is one (an LLM Provider's on-load
+// For each Setting an item holds it gives the value and whose it is, as the board's Source column
+// says (Own, Env or Server; Env when its Setting Source is env, naming the env var, since such a
+// value can't be changed in the app). For the item it gives the last check where there is one (an LLM Provider's on-load
 // check, a Broker's connection check, a paid Plugin's hosted-API status), as kept: the tool never
 // runs a check itself, so it reaches no LLM Provider or Broker.
 //
 // A secret (an API key, a broker credential, the ChatGPT Provider Sign-in) is only set or not set,
 // and passed or failed (ADR-0030): its value, and its last 4 characters that the board may show,
 // never reach the tool result, and so never the prompt or the Audit Log, which are built from it.
-// As a further net, any secret value a check's message happens to repeat is blanked.
+// As a further net, any secret value of the User's that a check's words happen to repeat is blanked.
 //
 // The values are read with the readers the Settings API serves the board from (config.ts's
 // resolveSetting, plugins/settings.ts's resolveDeclaredPluginSetting, the kept checks), never
@@ -66,15 +66,16 @@ export const GET_SETTINGS_TOOL: ToolDef = {
   },
 };
 
-/** Whose value a Setting is, as the Settings board's Source column says it. */
-export type SettingSourceLabel = "Own" | "Env" | "Server";
+/** Whose value a Setting is, as the Settings board's Source column says it: Env when its Setting
+ * Source is env, else the User's own or the server's. */
+export type SourceColumn = "Own" | "Env" | "Server";
 
 /** One Setting of an item, as the assistant reads it. A secret has `set`, never a value. */
 export type SettingRead = {
   /** Its name: a core Setting's (also its env var), a Plugin Setting's key, `enabled` or `tradeGrant`. */
   name: string;
   label?: string;
-  source: SettingSourceLabel;
+  source: SourceColumn;
   /** Only when the source is Env: the env var that sets it, which the app can't change. */
   envVar?: string;
   /** Not set by anyone: the built-in default applies. */
@@ -95,7 +96,6 @@ export type SettingsItemRead = {
   group: string;
   /** Its URL in the app, /settings/<item>. */
   link: string;
-  source: SettingSourceLabel;
   settings: SettingRead[];
   check?: CheckRead;
   /** The LLM Provider item: whose LLM Provider answers the User's assistant (#69). */
@@ -113,21 +113,28 @@ export type GetSettingsResult = { ok: true; items: SettingsItemRead[] } | { ok: 
 const GROUP_LABEL = new Map(SETTINGS_GROUPS.map((g) => [g.id, g.label]));
 
 const SECRET_MARK = "[secret]";
+/** A secret shorter than this isn't blanked out of a check's words: it would blank ordinary text. */
+const MIN_BLANKED_SECRET = 4;
 
-/** The items `user` sees, read, or only the one `item` names (its id, link or name). */
+/** Whether `wanted` (lower-cased) names the item: its id, its link, its name, or for a Broker's or
+ * a Plugin's item the Plugin's id alone. */
+function names(item: SettingsCatalogueItem, wanted: string): boolean {
+  const pluginId = item.id.replace(/^(brokers|plugins)\//, "");
+  return [item.id, item.href, item.href.replace(/^\/+/, ""), item.name, pluginId].some((n) => n.toLowerCase() === wanted);
+}
+
+/** The items `user` sees, read, or only those `item` names (see names). */
 export function readSettings(user: CurrentUser, plugins: readonly LoadedPlugin[], item?: string): GetSettingsResult {
   const items = settingsItemsFor(user, plugins);
-  let chosen = items;
-  const wanted = item?.trim().toLowerCase().replace(/^\/+/, "").replace(/^settings\//, "");
-  if (wanted) {
-    chosen = items.filter((i) => [i.id, decodeURIComponent(i.href.replace(/^\/settings\//, "")), i.name].some((n) => n.toLowerCase() === wanted));
-    // The ids the User can see, and only those, so a Server item's name never reaches a non-Admin.
-    // Not repeating what was asked, so a Server item is refused as one that doesn't exist is.
-    if (chosen.length === 0) return { ok: false, error: `no such settings item; the items are: ${items.map((i) => i.id).join(", ")}` };
-  }
+  // Every item is read, so the secrets blanked are all of the User's, whichever items are asked for.
   const secrets = new Set<string>();
-  const read = chosen.map((i) => readItem(user, plugins, i, secrets));
-  return { ok: true, items: read.map((r) => blankSecrets(r, secrets)) };
+  const read = items.map((i) => readItem(user, plugins, i, secrets));
+  const wanted = item?.trim().toLowerCase();
+  const chosen = wanted ? read.filter((_, n) => names(items[n], wanted)) : read;
+  // Naming only the ids the User sees, and not what was asked, a Server item is refused to a
+  // non-Admin just as one that doesn't exist is.
+  if (chosen.length === 0) return { ok: false, error: `no such settings item; the items are: ${items.map((i) => i.id).join(", ")}` };
+  return { ok: true, items: chosen.map((r) => blankSecrets(r, secrets)) };
 }
 
 /** Executes the get_settings Tool Call for the User whose chat turn made it, with their role as
@@ -146,8 +153,8 @@ function readItem(user: CurrentUser, plugins: readonly LoadedPlugin[], item: Set
   // Provider, or the first Admin's own LLM Provider, which is the server's (#92).
   const ai = item.id === "llm-provider" ? aiSourceFor(userId)?.source ?? null : undefined;
   const asServer = item.group === "server" || (item.id === "llm-provider" && (userId === FIRST_ADMIN_ID || ai === "shared"));
-  const notEnv: SettingSourceLabel = asServer ? "Server" : "Own";
-  const labelOf = (source: SettingSource): SettingSourceLabel => (source === "env" ? "Env" : notEnv);
+  const notEnv: SourceColumn = asServer ? "Server" : "Own";
+  const labelOf = (source: SettingSource): SourceColumn => (source === "env" ? "Env" : notEnv);
 
   const settings = item.settings.flatMap((s): SettingRead[] => readSetting(s, userId, pluginOf, labelOf, secrets));
   const result: SettingsItemRead = {
@@ -155,7 +162,6 @@ function readItem(user: CurrentUser, plugins: readonly LoadedPlugin[], item: Set
     name: item.name,
     group: GROUP_LABEL.get(item.group) ?? item.group,
     link: item.href,
-    source: settings.length > 0 && settings.every((s) => s.source === "Env") ? "Env" : notEnv,
     settings,
   };
 
@@ -166,28 +172,29 @@ function readItem(user: CurrentUser, plugins: readonly LoadedPlugin[], item: Set
         : ai === "shared"
           ? "the server's LLM Provider, through Shared AI"
           : "none: the User has no LLM Provider set up";
-    const check = llmCheck(lastLlmOnLoadCheck(userId, "provider"));
-    if (check) result.check = check;
+    const check = lastLlmOnLoadCheck(userId, "provider");
+    if (check.state !== "none") result.check = checkRead(check);
     if (getSetting("LLM_PROVIDER", userId) === "openai-codex") {
       const state = providerSignInStatus(userId, "openai-codex").state;
       result.signIn = state === "signed-in" ? "signed in" : state === "expired" ? "expired" : "not signed in";
     }
   }
   if (item.id === "llm-advanced") {
-    const check = llmCheck(lastLlmOnLoadCheck(userId, "fallback"));
-    if (check) result.check = check;
+    const check = lastLlmOnLoadCheck(userId, "fallback");
+    if (check.state !== "none") result.check = checkRead(check);
   }
 
   const pluginId = item.settings.find((s) => s.kind !== "core")?.pluginId;
   const plugin = pluginId === undefined ? undefined : pluginOf(pluginId);
   if (plugin) {
-    const personal = hasPerUserSettings(plugin.settings);
-    const broker = item.group === "personal";
-    // A Broker's connection is each User's own (#65), on their Broker item; anything else's is the server's.
-    if (plugin.connectionCheck && personal === broker) {
-      result.check = connectionCheck(pluginConnectionStatus(plugin.id, personal ? userId : undefined));
+    // A Plugin with per-user Settings is connected with each User's own (#65): its check is theirs,
+    // shown on their Broker item. Any other Plugin's check is the server's, on its Plugin item.
+    const checkedPerUser = hasPerUserSettings(plugin.settings);
+    const brokerItem = item.group === "personal";
+    if (plugin.connectionCheck && checkedPerUser === brokerItem) {
+      result.check = checkRead(pluginConnectionStatus(plugin.id, checkedPerUser ? userId : undefined));
     }
-    if (!broker && plugin.statusProbe) result.licenseStatus = hostedApiStatus(plugin.id);
+    if (!brokerItem && plugin.statusProbe) result.licenseStatus = hostedApiStatus(plugin.id);
     const shown = new Set(item.settings.flatMap((s) => (s.kind === "plugin" ? [s.key] : [])));
     const valueOf = (key: string) => {
       const setting = plugin.settings.find((s) => s.key === key);
@@ -203,7 +210,7 @@ function readSetting(
   setting: CatalogueSetting,
   userId: number,
   pluginOf: (id: string) => LoadedPlugin | undefined,
-  labelOf: (source: SettingSource) => SettingSourceLabel,
+  labelOf: (source: SettingSource) => SourceColumn,
   secrets: Set<string>
 ): SettingRead[] {
   const sourced = (name: string, source: SettingSource, envVar: string) => ({
@@ -249,34 +256,32 @@ function readSetting(
   }
 }
 
-function llmCheck(check: LlmOnLoadCheck): CheckRead | undefined {
+/** A kept check's answer: an LLM Provider's on-load check or a Plugin's connection check. */
+function checkRead(check: Exclude<LlmOnLoadCheck, { state: "none" }> | PluginConnectionStatus): CheckRead {
   switch (check.state) {
-    case "none":
-      return undefined;
     case "not-checked":
       return { state: "not checked yet" };
     case "ok":
       return { state: "passed", message: check.message, checkedAt: check.checkedAt };
     case "failed":
-      return { state: "failed", reason: check.reason, message: check.message, checkedAt: check.checkedAt };
+      return { state: "failed", ...(check.reason ? { reason: check.reason } : {}), message: check.message, checkedAt: check.checkedAt };
   }
 }
 
-function connectionCheck(status: PluginConnectionStatus): CheckRead {
-  switch (status.state) {
-    case "not-checked":
-      return { state: "not checked yet" };
-    case "ok":
-      return { state: "passed", message: status.message, checkedAt: status.checkedAt };
-    case "failed":
-      return { state: "failed", ...(status.reason ? { reason: status.reason } : {}), message: status.message, checkedAt: status.checkedAt };
-  }
-}
-
-/** The item with any secret value a check's message repeats blanked out. */
+/** The item with any secret value its check's words or its other notes repeat blanked out. */
 function blankSecrets(item: SettingsItemRead, secrets: ReadonlySet<string>): SettingsItemRead {
-  if (!item.check?.message || secrets.size === 0) return item;
-  let message = item.check.message;
-  for (const secret of secrets) message = message.split(secret).join(SECRET_MARK);
-  return { ...item, check: { ...item.check, message } };
+  const blanked = [...secrets].filter((secret) => secret.length >= MIN_BLANKED_SECRET);
+  if (blanked.length === 0) return item;
+  const blank = (text: string) => blanked.reduce((t, secret) => t.split(secret).join(SECRET_MARK), text);
+  const check = item.check && {
+    ...item.check,
+    ...(item.check.message !== undefined ? { message: blank(item.check.message) } : {}),
+    ...(item.check.reason !== undefined ? { reason: blank(item.check.reason) } : {}),
+  };
+  return {
+    ...item,
+    ...(check ? { check } : {}),
+    ...(item.licenseStatus !== undefined ? { licenseStatus: blank(item.licenseStatus) } : {}),
+    ...(item.missing ? { missing: item.missing.map(blank) } : {}),
+  };
 }

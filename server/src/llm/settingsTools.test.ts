@@ -82,7 +82,6 @@ describe("get_settings", () => {
       name: "Trading Switch",
       group: "Personal",
       link: "/settings/trading-switch",
-      source: "Own",
       settings: [{ name: "TRADING_ENABLED", source: "Own", isDefault: true, value: "true" }],
     });
     setStoredSetting("TRADING_ENABLED", "false", BEA.id);
@@ -92,7 +91,6 @@ describe("get_settings", () => {
   it("says an Env value is the environment's and names its env var", () => {
     process.env.TRADING_ENABLED = "false";
     expect(one(BEA, "trading-switch")).toMatchObject({
-      source: "Env",
       settings: [{ name: "TRADING_ENABLED", source: "Env", envVar: "TRADING_ENABLED", value: "false" }],
     });
     process.env.ELDORADO_PLUGIN_TASTYTRADE_ENABLED = "true";
@@ -109,6 +107,9 @@ describe("get_settings", () => {
     expect(one(BEA, "/settings/brokers/tastytrade").id).toBe("brokers/tastytrade");
     expect(one(BEA, "TastyTrade").id).toBe("brokers/tastytrade");
     expect(one(BEA, "LLM Provider").id).toBe("llm-provider");
+    // A Plugin's id alone names its items: a non-Admin's Broker item, an Admin's Plugin item too.
+    expect(read(BEA, "tastytrade").map((i) => i.id)).toEqual(["brokers/tastytrade"]);
+    expect(read(ADMIN, "tastytrade").map((i) => i.id)).toEqual(["brokers/tastytrade", "plugins/tastytrade"]);
     expect(read(BEA).map((i) => i.id)).toEqual(catalogue.settingsItemsFor(BEA, PLUGINS).map((i) => i.id));
   });
 
@@ -166,7 +167,7 @@ describe("get_settings", () => {
       expect(JSON.stringify(refused)).not.toMatch(/finnhub|license-key|shared-ai|plugins\/|bargo|sign-up/);
     }
     expect(read(ADMIN).map((i) => i.id)).toEqual(expect.arrayContaining(["finnhub", "shared-ai", "plugins/tastytrade"]));
-    expect(one(ADMIN, "finnhub")).toMatchObject({ group: "Server", source: "Server" });
+    expect(one(ADMIN, "finnhub")).toMatchObject({ group: "Server", settings: [expect.objectContaining({ source: "Server" })] });
   });
 
   it("goes by the role the users table gives the User whose turn it is", async () => {
@@ -207,6 +208,10 @@ describe("get_settings", () => {
     }
     expect(text).not.toMatch(/last4/);
     expect(one(ADMIN, "brokers/tastytrade").check?.message).toBe("login failed for password [secret]");
+    // Whichever items are asked for, every secret of the User's is blanked: here the client secret,
+    // a Plugin item's, out of the Broker item's check.
+    recordConnectionReport("tastytrade", { ok: false, message: `bad client ${clientSecret}` }, ADMIN.id);
+    expect(one(ADMIN, "brokers/tastytrade").check?.message).toBe("bad client [secret]");
     expect(one(ADMIN, "llm-provider").settings.find((s) => s.name === "ANTHROPIC_API_KEY")).toEqual({
       name: "ANTHROPIC_API_KEY",
       source: "Env",
